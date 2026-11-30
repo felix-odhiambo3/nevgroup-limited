@@ -34,6 +34,7 @@ import {
   getSupervisorWorkload,
   getSupervisorAttendance,
   getSupervisorRevenue,
+  getSupervisorCompetition,
 } from '../api/supervisorDashboard'
 
 
@@ -305,6 +306,115 @@ function EmptyMessage({ children }) {
 }
 
 
+
+function CompetitionChart({ rows = [] }) {
+  if (rows.length === 0) {
+    return (
+      <EmptyMessage>
+        No supervisor competition results are available for this operational date.
+      </EmptyMessage>
+    )
+  }
+
+  const maximum = Math.max(
+    1,
+    ...rows.map((row) => Number(row.value) || 0)
+  )
+
+  const chartHeight = 240
+
+  return (
+    <div className="w-full">
+      <div className="mb-3 flex items-center justify-between">
+        <p className="text-sm font-semibold text-slate-700">
+          Cars received per supervisor
+        </p>
+        <span className="text-xs text-slate-500">
+          DAY + NIGHT combined
+        </span>
+      </div>
+
+      <div className="flex">
+        <div className="flex w-9 shrink-0 flex-col justify-between pb-8 pt-2 text-right text-xs text-slate-500">
+          <span>{maximum}</span>
+          <span>{Math.round(maximum * 0.75)}</span>
+          <span>{Math.round(maximum * 0.5)}</span>
+          <span>{Math.round(maximum * 0.25)}</span>
+          <span>0</span>
+        </div>
+
+        <div className="relative min-w-0 flex-1">
+          <div
+            className="absolute inset-x-0 top-2 border-t border-dashed border-slate-200"
+          />
+          <div
+            className="absolute inset-x-0 top-1/4 border-t border-dashed border-slate-200"
+          />
+          <div
+            className="absolute inset-x-0 top-1/2 border-t border-dashed border-slate-200"
+          />
+          <div
+            className="absolute inset-x-0 top-3/4 border-t border-dashed border-slate-200"
+          />
+
+          <div
+            className="relative flex items-end justify-around gap-2 border-b border-slate-300 px-2"
+            style={{ height: chartHeight }}
+          >
+            {rows.map((row, index) => {
+              const value = Math.max(0, Number(row.value) || 0)
+              const barHeight = (value / maximum) * 190
+
+              return (
+                <div
+                  key={row.supervisor_id}
+                  className="flex h-full min-w-0 flex-1 flex-col items-center justify-end"
+                >
+                  <span className="mb-1 text-xs font-bold text-slate-800">
+                    {value}
+                  </span>
+
+                  <div
+                    className="w-full max-w-16 rounded-t-md bg-red-600 transition-all"
+                    style={{ height: `${barHeight}px` }}
+                    title={`${row.name}: ${value} cars`}
+                  />
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="flex justify-around gap-2 px-2 pt-2">
+            {rows.map((row, index) => (
+              <div
+                key={row.supervisor_id}
+                className="min-w-0 flex-1 text-center"
+              >
+                <p className="text-xs font-bold text-slate-800">
+                  #{row.rank ?? index + 1}
+                </p>
+                <p className="truncate text-xs text-slate-600" title={row.name}>
+                  {row.name}
+                </p>
+                <p className="text-[10px] text-slate-400">
+                  {row.shift || 'Unassigned'}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <p className="mt-4 text-xs text-slate-500">
+        Ranking is based on vehicles checked in during the selected operational day.
+        Equal totals receive equal ranks.
+      </p>
+    </div>
+  )
+}
+
+
+
 function SupervisorDashboard() {
   const [workDate, setWorkDate] = useState(
     getNairobiOperationalDate
@@ -315,6 +425,7 @@ function SupervisorDashboard() {
   const [workload, setWorkload] = useState(null)
   const [attendance, setAttendance] = useState(null)
   const [revenue, setRevenue] = useState(null)
+  const [competition, setCompetition] = useState(null)
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -333,6 +444,9 @@ function SupervisorDashboard() {
       getSupervisorWorkload(filters),
       getSupervisorAttendance(filters),
       getSupervisorRevenue({ work_date: workDate }),
+
+      // Competition always compares DAY and NIGHT together.
+      getSupervisorCompetition({ work_date: workDate }),
     ])
 
     const nextErrors = []
@@ -353,6 +467,12 @@ function SupervisorDashboard() {
       setRevenue(results[2].value)
     } else {
       nextErrors.push('Revenue information could not be loaded.')
+    }
+
+    if (results[3].status === 'fulfilled') {
+      setCompetition(results[3].value)
+    } else {
+      nextErrors.push('Supervisor competition information could not be loaded.')
     }
 
     setErrors(nextErrors)
@@ -537,6 +657,15 @@ function SupervisorDashboard() {
 
       {!loading && (
         <>
+
+          <SectionCard
+            title="Daily Supervisor Competition — Cars Received"
+            description={`All branch supervisors across DAY and NIGHT shifts for ${formatDateLabel(workDate)}. Ranked by the number of vehicles they checked in.`}
+          >
+            <CompetitionChart
+              rows={competition?.cars_competition || []}
+            />
+          </SectionCard>
           <section>
             <div className="mb-3 flex items-center justify-between">
               <h2 className="font-bold text-slate-900">

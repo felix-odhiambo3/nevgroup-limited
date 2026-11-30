@@ -11,6 +11,7 @@ from payments.views import (
     PaymentReversalListView,
     PaymentReversalCreateView,
     SupervisorRevenueSummaryView,
+    SupervisorCompetitionView,
     CleanerCommissionListView,
     CleanerCommissionDetailView,
     CleanerCommissionSummaryView,
@@ -63,6 +64,11 @@ urlpatterns = [
         'revenue-summary/',
         SupervisorRevenueSummaryView.as_view(),
         name='supervisor-revenue-summary',
+    ),
+    path(
+        'supervisor-competition/',
+        SupervisorCompetitionView.as_view(),
+        name='supervisor-competition',
     ),
 
     path(

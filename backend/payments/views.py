@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -45,7 +45,8 @@ from payments.workflows import (
     record_payment_collection,
     reverse_payment,
 )
-from staff.models import StaffProfile
+from staff.models import StaffProfile, ShiftAssignment
+from visits.models import Visit
 
 GLOBAL_PAYMENT_ROLES = {
     User.Role.OWNER,
@@ -691,6 +692,212 @@ class SupervisorRevenueSummaryView(APIView):
                 else None
             ),
         })
+
+
+
+class SupervisorCompetitionView(APIView):
+    """
+    Daily supervisor competition for cars received and net collections.
+    Both rankings cover DAY and NIGHT shifts together.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        ensure_payment_view_access(request.user)
+
+        if request.user.is_superuser:
+            branch_id = request.query_params.get('branch')
+            if not branch_id:
+                raise ValidationError({
+                    'branch': 'A branch ID is required for this report.'
+                })
+            branch = get_object_or_404(Branch, pk=branch_id)
+        else:
+            if request.user.role != User.Role.SUPERVISOR:
+                raise PermissionDenied(
+                    'This competition is available to supervisors.'
+                )
+            branch = get_supervisor_branch(request.user)
+
+        work_date = get_revenue_report_date(request)
+        start, end = get_operational_window(work_date)
+
+        profiles = list(
+            StaffProfile.objects.filter(
+                branch=branch,
+                user__role=User.Role.SUPERVISOR,
+            )
+            .select_related('user')
+            .prefetch_related('shift_assignments')
+        )
+
+        supervisors = {}
+        for profile in profiles:
+            assignments = [
+                assignment
+                for assignment in profile.shift_assignments.all()
+                if assignment.effective_from <= work_date
+                and (
+                    assignment.effective_to is None
+                    or assignment.effective_to >= work_date
+                )
+            ]
+            assignment = (
+                max(assignments, key=lambda item: item.effective_from)
+                if assignments else None
+            )
+
+            supervisors[profile.user_id] = {
+                'supervisor_id': profile.user_id,
+                'name': (
+                    profile.user.get_full_name()
+                    or profile.user.username
+                ),
+                'staff_number': profile.staff_number,
+                'shift': assignment.shift if assignment else None,
+            }
+
+        # Cars are credited to the supervisor who checked in each visit.
+        car_counts = (
+            Visit.objects.filter(
+                branch=branch,
+                arrival_time__gte=start,
+                arrival_time__lt=end,
+                checked_in_by__role=User.Role.SUPERVISOR,
+            )
+            .values('checked_in_by_id')
+            .annotate(total=Count('id'))
+        )
+
+        for item in car_counts:
+            supervisor_id = item['checked_in_by_id']
+            if supervisor_id in supervisors:
+                supervisors[supervisor_id]['cars_received'] = item['total']
+
+        # Only actual collections from IMMEDIATE-payment visits count.
+        # Collection date follows the existing revenue-summary convention.
+        payment_totals = (
+            PaymentEntry.objects.filter(
+                collection__invoice__branch=branch,
+                collection__created_at__gte=start,
+                collection__created_at__lt=end,
+                collection__invoice__visit__payment_mode=(
+                    Visit.PaymentMode.IMMEDIATE
+                ),
+                collection__received_by__role=User.Role.SUPERVISOR,
+            )
+            .values('collection__received_by_id')
+            .annotate(total=Sum('amount'))
+        )
+
+        collected_by_supervisor = {
+            item['collection__received_by_id']: item['total']
+            for item in payment_totals
+        }
+
+        # Reversals reduce the original collector's total, not the
+        # user who processed the reversal. Reversal date is used here,
+        # matching the existing revenue summary.
+        reversal_totals = (
+            PaymentReversal.objects.filter(
+                payment_entry__collection__invoice__branch=branch,
+                created_at__gte=start,
+                created_at__lt=end,
+                payment_entry__collection__invoice__visit__payment_mode=(
+                    Visit.PaymentMode.IMMEDIATE
+                ),
+                payment_entry__collection__received_by__role=(
+                    User.Role.SUPERVISOR
+                ),
+            )
+            .values('payment_entry__collection__received_by_id')
+            .annotate(total=Sum('amount'))
+        )
+
+        reversed_by_supervisor = {
+            item['payment_entry__collection__received_by_id']: item['total']
+            for item in reversal_totals
+        }
+
+        for supervisor_id, supervisor in supervisors.items():
+            supervisor['cars_received'] = supervisor.get(
+                'cars_received', 0
+            )
+
+            collected = collected_by_supervisor.get(
+                supervisor_id, Decimal('0.00')
+            ) or Decimal('0.00')
+
+            reversed_amount = reversed_by_supervisor.get(
+                supervisor_id, Decimal('0.00')
+            ) or Decimal('0.00')
+
+            supervisor['net_collections'] = collected - reversed_amount
+
+        rows = list(supervisors.values())
+
+        def make_ranking(metric, money=False):
+            ordered = sorted(
+                rows,
+                key=lambda item: (
+                    -item[metric],
+                    item['name'].casefold(),
+                ),
+            )
+
+            leader_value = (
+                ordered[0][metric] if ordered else
+                (Decimal('0.00') if money else 0)
+            )
+
+            ranking = []
+            previous_value = None
+            previous_rank = None
+
+            for index, item in enumerate(ordered):
+                value = item[metric]
+
+                if previous_value is not None and value == previous_value:
+                    rank = previous_rank
+                else:
+                    rank = index + 1
+
+                difference = leader_value - value
+
+                ranking.append({
+                    'supervisor_id': item['supervisor_id'],
+                    'name': item['name'],
+                    'staff_number': item['staff_number'],
+                    'shift': item['shift'],
+                    'value': (
+                        f'{value:.2f}' if money else value
+                    ),
+                    'rank': rank,
+                    'behind_leader': (
+                        f'{difference:.2f}' if money else difference
+                    ),
+                })
+
+                previous_value = value
+                previous_rank = rank
+
+            return ranking
+
+        return Response({
+            'branch_id': branch.id,
+            'branch_name': branch.name,
+            'branch_code': branch.code,
+            'work_date': work_date.isoformat(),
+            'operational_start': start.isoformat(),
+            'operational_end': end.isoformat(),
+            'cars_competition': make_ranking('cars_received'),
+            'revenue_competition': make_ranking(
+                'net_collections',
+                money=True,
+            ),
+        })
+
 
 class CleanerCommissionListView(APIView):
     """GET /api/payments/commissions/"""
