@@ -1,4 +1,4 @@
-
+import CreditAccountsPage from './pages/CreditAccountsPage'
 import {
   BrowserRouter,
   Routes,
@@ -158,6 +158,10 @@ function AppRoutes() {
           path="/collections"
           element={<PaymentCollectionsPage />}
         />
+        <Route
+          path="/credit-accounts"
+          element={<CreditAccountsPage />}
+         />
 
         <Route
           path="/reversals"

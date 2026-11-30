@@ -1,0 +1,1245 @@
+﻿  // ACCESS / LOADING STATES
+  // ------------------------------------------------
+
+  if (!canCreateVisit(role)) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-6">
+        <h2 className="font-semibold text-amber-900">
+          Access restricted
+        </h2>
+
+        <p className="mt-2 text-sm text-amber-800">
+          Your account role does not have permission to create vehicle visits.
+        </p>
+      </div>
+    )
+  }
+
+  if (loading || !draftRestored) {
+    return (
+      <div className="flex items-center justify-center py-20 text-slate-600">
+        <Loader2 size={22} className="mr-3 animate-spin" />
+        Loading check-in information...
+      </div>
+    )
+  }
+
+  // ------------------------------------------------
+  // RENDER
+  // ------------------------------------------------
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-5 pb-8">
+      <header className="flex flex-wrap items-center gap-3">
+        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
+          <CarFront size={25} />
+        </div>
+
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold text-slate-900">
+            NEV CARWASH Check-in
+          </h1>
+
+          <p className="mt-1 text-sm text-slate-500">
+            Enter the vehicle, visit details and required services below.
+          </p>
+
+          {/* AUTOSAVE STATUS */}
+
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+            <CheckCircle2
+              size={14}
+              className={
+                draftSaved
+                  ? 'text-green-600'
+                  : 'text-slate-400'
+              }
+            />
+
+            {draftSaved
+              ? 'Draft saved automatically'
+              : 'Your entries are being saved automatically'}
+          </p>
+        </div>
+      </header>
+
+      {/* FEEDBACK */}
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"
+        >
+          <AlertCircle size={19} className="mt-0.5 shrink-0" />
+          <p className="min-w-0 flex-1">{error}</p>
+
+          <button
+            type="button"
+            onClick={() => setError('')}
+            className="text-red-700 hover:text-red-900"
+            aria-label="Dismiss error"
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
+
+      {success && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 p-3.5 text-sm text-green-800"
+        >
+          <CheckCircle2 size={19} className="mt-0.5 shrink-0" />
+          <p className="min-w-0 flex-1">{success}</p>
+
+          <button
+            type="button"
+            onClick={() => setSuccess('')}
+            className="text-green-700 hover:text-green-900"
+            aria-label="Dismiss success message"
+          >
+            <X size={17} />
+          </button>
+        </div>
+      )}
+
+      {!checkInCompleted && (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* VEHICLE */}
+
+          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+            <SectionHeading
+              icon={CarFront}
+              title="1. Vehicle"
+              description="Search for a registered vehicle or enter a new one."
+            />
+
+            <Field label="Vehicle registration number" required>
+              <div className="relative">
+                <Search
+                  size={18}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+
+                <input
+                  autoComplete="off"
+                  value={search}
+                  onChange={(event) =>
+                    handleSearchChange(event.target.value)
+                  }
+                  placeholder="Enter registration, e.g. KDA123A"
+                  className={`${inputClass} pl-10 uppercase`}
+                />
+
+                {searching && (
+                  <Loader2
+                    size={18}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-blue-600"
+                  />
+                )}
+              </div>
+            </Field>
+
+            {!selectedVehicle &&
+              normalizedSearch.length > 0 &&
+              normalizedSearch.length < 2 && (
+                <p className="mt-2 text-xs text-slate-500">
+                  Enter at least two characters to search.
+                </p>
+              )}
+
+            {!selectedVehicle &&
+              normalizedSearch.length >= 2 &&
+              searching && (
+                <p className="mt-2 text-xs text-slate-500">
+                  Searching registered vehicles...
+                </p>
+              )}
+
+            {!selectedVehicle &&
+              !searching &&
+              vehicles.length > 0 && (
+                <div className="mt-3 overflow-hidden rounded-lg border border-slate-200">
+                  <div className="bg-slate-50 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Matching vehicles
+                  </div>
+
+                  {vehicles.slice(0, 20).map((vehicle) => (
+                    <button
+                      key={vehicle.id}
+                      type="button"
+                      onClick={() => handleSelectVehicle(vehicle)}
+                      disabled={!vehicle.is_active}
+                      className={`flex w-full items-center justify-between gap-3 border-t border-slate-100 px-3 py-3 text-left ${
+                        vehicle.is_active
+                          ? 'hover:bg-blue-50'
+                          : 'cursor-not-allowed bg-slate-50 opacity-60'
+                      }`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block font-semibold text-slate-900">
+                          {vehicle.registration_number}
+                        </span>
+
+                        <span className="block truncate text-xs text-slate-500">
+                          {vehicle.make_model || 'Make/model not recorded'}
+                          {vehicle.category_name
+                            ? ` Â· ${vehicle.category_name}`
+                            : ''}
+                          {vehicle.branch_name
+                            ? ` Â· ${vehicle.branch_name}`
+                            : ''}
+                        </span>
+                      </span>
+
+                      <span className="shrink-0 text-xs font-semibold text-blue-700">
+                        {vehicle.is_active ? 'Select' : 'Inactive'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+            {selectedVehicle && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 p-3.5">
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <CheckCircle2
+                    size={20}
+                    className="mt-0.5 shrink-0 text-green-700"
+                  />
+
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-green-700">
+                      Existing vehicle selected
+                    </p>
+
+                    <p className="mt-0.5 font-bold text-slate-900">
+                      {selectedVehicle.registration_number}
+                    </p>
+
+                    <p className="text-sm text-slate-600">
+                      {selectedVehicle.make_model || 'Make/model not recorded'}
+                      {selectedVehicle.category_name
+                        ? ` Â· ${selectedVehicle.category_name}`
+                        : ''}
+                    </p>
+
+                    {selectedVehicle.customer_name && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Customer: {selectedVehicle.customer_name}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleChangeVehicle}
+                  className="rounded-lg border border-green-300 bg-white px-3 py-2 text-sm font-medium text-green-800 hover:bg-green-100"
+                >
+                  Change vehicle
+                </button>
+              </div>
+            )}
+
+            {/* NEW VEHICLE */}
+
+            {showRegistrationForm && (
+              <div className="mt-4 rounded-lg border border-blue-200 bg-blue-50/40 p-3.5 sm:p-4">
+                <div className="mb-4 flex items-center gap-2">
+                  <UserPlus size={18} className="text-blue-700" />
+
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      New vehicle details
+                    </h3>
+
+                    <p className="text-xs text-slate-500">
+                      The vehicle will be registered when the complete check-in is submitted.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Registration number" required>
+                    <input
+                      required
+                      value={newVehicle.registration_number}
+                      onChange={(event) =>
+                        updateNewVehicle(
+                          'registration_number',
+                          event.target.value
+                        )
+                      }
+                      placeholder="KDA123A"
+                      className={`${inputClass} uppercase`}
+                    />
+                  </Field>
+
+                  <Field label="Make / model" required>
+                    <input
+                      required
+                      list="vehicle-make-model-suggestions"
+                      autoComplete="off"
+                      value={newVehicle.make_model}
+                      onChange={(event) =>
+                        updateNewVehicle(
+                          'make_model',
+                          event.target.value
+                        )
+                      }
+                      placeholder="e.g. Toyota Fielder"
+                      className={inputClass}
+                    />
+
+                    <datalist id="vehicle-make-model-suggestions">
+                      {makeModelSuggestions.map((model) => (
+                        <option key={model} value={model} />
+                      ))}
+                    </datalist>
+
+                    {searchingModels && (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Loading make/model suggestions...
+                      </p>
+                    )}
+                  </Field>
+
+                  <Field label="Vehicle category" required>
+                    <select
+                      required
+                      value={newVehicle.category}
+                      onChange={(event) =>
+                        updateNewVehicle('category', event.target.value)
+                      }
+                      className={inputClass}
+                    >
+                      <option value="">Select category</option>
+
+                      {categories
+                        .filter((category) => category.is_active)
+                        .map((category) => (
+                          <option
+                            key={category.id}
+                            value={category.id}
+                          >
+                            {category.name}
+                          </option>
+                        ))}
+                    </select>
+
+                    {canCreateCategory(role) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowCategoryForm((current) => !current)
+                        }
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900"
+                      >
+                        <Plus size={14} />
+                        Add a category
+                      </button>
+                    )}
+                  </Field>
+
+                  {showOptionalVehicleFields && canViewCustomers(role) && (
+                    <Field label="Customer (optional)">
+                      <select
+                        value={selectedCustomerId}
+                        onChange={(event) =>
+                          setSelectedCustomerId(event.target.value)
+                        }
+                        className={inputClass}
+                      >
+                        <option value="">No customer selected</option>
+
+                        {customers.map((customer) => (
+                          <option
+                            key={customer.id}
+                            value={customer.id}
+                          >
+                            {customer.full_name} - {customer.phone_number}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+
+                  {canChooseBranch(role) && (
+                    <Field
+                      label="Vehicle registration branch"
+                      required
+                    >
+                      <select
+                        required
+                        value={registrationBranchId}
+                        onChange={(event) =>
+                          setRegistrationBranchId(event.target.value)
+                        }
+                        className={inputClass}
+                      >
+                        <option value="">Select branch</option>
+
+                        {branches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+
+                  {['SUPERVISOR', 'DETAILER'].includes(role) && (
+                    <div className="rounded-lg border border-slate-200 bg-white p-3">
+                      <p className="text-xs text-slate-500">
+                        Vehicle registration branch
+                      </p>
+
+                      <p className="mt-1 text-sm font-semibold text-slate-800">
+                        {ownBranchName || 'Not assigned'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowOptionalVehicleFields((current) => !current)
+                    }
+                    aria-expanded={showOptionalVehicleFields}
+                    className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-50"
+                  >
+                    <Plus size={16} />
+                    {showOptionalVehicleFields
+                      ? 'Hide optional details'
+                      : 'Add optional details'}
+                  </button>
+                </div>
+
+                {showCategoryForm && canCreateCategory(role) && (
+                  <div className="mt-3 rounded-lg border border-blue-200 bg-white p-3">
+                    <Field label="New category name" required>
+                      <input
+                        value={newCategoryName}
+                        onChange={(event) =>
+                          setNewCategoryName(event.target.value)
+                        }
+                        placeholder="Enter category name"
+                        className={inputClass}
+                      />
+                    </Field>
+
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCreateCategory}
+                        disabled={
+                          savingCategory || !newCategoryName.trim()
+                        }
+                        className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {savingCategory ? 'Saving...' : 'Save category'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowCategoryForm(false)
+                          setNewCategoryName('')
+                        }}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {showOptionalVehicleFields && (
+                  <>
+                    <div className="mt-4 border-t border-blue-100 pt-3">
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Vehicle instructions
+                      </p>
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={newVehicle.no_plastic_mat}
+                            onChange={(event) =>
+                              updateNewVehicle(
+                                'no_plastic_mat',
+                                event.target.checked
+                              )
+                            }
+                            className="h-4 w-4 rounded border-slate-300"
+                          />
+                          No plastic mat
+                        </label>
+
+                        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={newVehicle.no_woolen_mat}
+                            onChange={(event) =>
+                              updateNewVehicle(
+                                'no_woolen_mat',
+                                event.target.checked
+                              )
+                            }
+                            className="h-4 w-4 rounded border-slate-300"
+                          />
+                          No woolen mat
+                        </label>
+                      </div>
+
+                      <div className="mt-3">
+                        <Field label="Special concerns (optional)">
+                          <textarea
+                            rows={2}
+                            value={newVehicle.special_concerns}
+                            onChange={(event) =>
+                              updateNewVehicle(
+                                'special_concerns',
+                                event.target.value
+                              )
+                            }
+                            placeholder="Special instructions or concerns about this vehicle"
+                            className={inputClass}
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {!selectedVehicle &&
+              !searching &&
+              normalizedSearch.length >= 2 &&
+              vehicles.length > 0 &&
+              vehicles.every((vehicle) => !vehicle.is_active) && (
+                <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                  Matching records exist, but they are inactive. Ask an administrator to reactivate the correct vehicle instead of registering a duplicate.
+                </p>
+              )}
+
+            {!selectedVehicle &&
+              !searching &&
+              normalizedSearch.length >= 2 &&
+              vehicles.length === 0 &&
+              !canCreateVehicle(role) && (
+                <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                  No matching vehicle was found. Your account cannot register a new vehicle. Ask an authorized staff member to register it.
+                </p>
+              )}
+          </section>
+
+          {/* SERVICES AND ASSIGNMENTS */}
+
+          {canAddServices(role) && (
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <SectionHeading
+                icon={Users}
+                title="3. Services and employees"
+                description="Add services using the selected branch's configured prices."
+                trailing={
+                  <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
+                    {selectedServices.length} selected
+                  </span>
+                }
+              />
+
+              {!effectiveBranchId ? (
+                <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  Select the servicing branch before adding services.
+                </p>
+              ) : loadingPrices ? (
+                <div className="flex items-center gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+                  <Loader2 size={17} className="animate-spin" />
+                  Loading branch service prices...
+                </div>
+              ) : (
+                <>
+                  <div className="rounded-lg bg-slate-50 p-3">
+                    <Field label="Choose a service">
+                      {services.length === 0 ? (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                          No active services are available in the catalogue.
+                        </p>
+                      ) : availableServices.length === 0 ? (
+                        <p className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+                          All services available to your role have been added.
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                          <select
+                            value={selectedServiceId}
+                            onChange={(event) =>
+                              setSelectedServiceId(event.target.value)
+                            }
+                            className={inputClass}
+                          >
+                            <option value="">Select a service</option>
+
+                            {availableServices.map((service) => {
+                              const info = getServicePriceInfo(service)
+
+                              const priceLabel = info.available
+                                ? info.amount === null
+                                  ? 'Supervisor enters price'
+                                  : formatKES(info.amount)
+                                : info.message
+
+                              return (
+                                <option
+                                  key={service.id}
+                                  value={service.id}
+                                  disabled={!info.available}
+                                >
+                                  {service.name} Â· {getCategoryLabel(service.category)} Â· {priceLabel}
+                                </option>
+                              )
+                            })}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={handleAddService}
+                            disabled={!selectedServiceId}
+                            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Plus size={17} />
+                            Add service
+                          </button>
+                        </div>
+                      )}
+                    </Field>
+
+                    {selectedVehicleCategoryId && (
+                      <p className="mt-2 text-xs text-slate-500">
+                        Vehicle category selected: {
+                          selectedVehicle?.category_name ||
+                          categories.find(
+                            (category) =>
+                              Number(category.id) ===
+                              Number(selectedVehicleCategoryId)
+                          )?.name ||
+                          'Selected category'
+                        }
+                      </p>
+                    )}
+                  </div>
+
+                  {/* SELECTED SERVICES */}
+
+                  <div className="mt-4">
+                    {selectedServices.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center">
+                        <ClipboardList
+                          size={25}
+                          className="mx-auto text-slate-400"
+                        />
+
+                        <p className="mt-2 text-sm font-medium text-slate-700">
+                          No services added yet
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          Choose a service above to add it to this visit.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {selectedServices.map((item) => {
+                          const service = item.service
+                          const expectedRole = getEligibleRole(
+                            service.category
+                          )
+
+                          const eligibleStaff = branchStaff.filter(
+                            (staff) => staff.role === expectedRole
+                          )
+
+                          const priceInfo = getServicePriceInfo(service)
+
+                          const displayedPrice =
+                            service.pricing_mode === 'SUPERVISOR_SET'
+                              ? item.enteredPrice === ''
+                                ? 'Enter agreed price'
+                                : formatKES(item.enteredPrice)
+                              : priceInfo.available
+                                ? formatKES(priceInfo.amount)
+                                : 'Price unavailable'
+
+                          return (
+                            <article
+                              key={service.id}
+                              className="overflow-hidden rounded-lg border border-slate-200"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 p-3">
+                                <div className="flex min-w-0 items-start gap-2.5">
+                                  <div className="rounded-lg bg-blue-100 p-2 text-blue-700">
+                                    <Check size={17} />
+                                  </div>
+
+                                  <div className="min-w-0">
+                                    <p className="font-semibold text-slate-900">
+                                      {service.name}
+                                    </p>
+
+                                    <p className="mt-0.5 text-xs text-slate-500">
+                                      {getCategoryLabel(service.category)}
+                                      {service.code ? ` Â· ${service.code}` : ''}
+                                      {service.duration_minutes
+                                        ? ` Â· ${service.duration_minutes} minutes`
+                                        : ''}
+                                    </p>
+
+                                    <p className="mt-1 text-xs text-slate-500">
+                                      Pricing: {
+                                        service.pricing_mode === 'FIXED'
+                                          ? 'Branch fixed price'
+                                          : service.pricing_mode === 'VEHICLE_CATEGORY'
+                                            ? 'Vehicle category price'
+                                            : 'Supervisor-entered price'
+                                      }
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-3">
+                                  <span className="text-sm font-semibold text-slate-900">
+                                    {displayedPrice}
+                                  </span>
+
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemoveService(service.id)
+                                    }
+                                    title="Remove service"
+                                    aria-label={`Remove ${service.name}`}
+                                    className="rounded-lg border border-red-200 bg-white p-2 text-red-700 hover:bg-red-50"
+                                  >
+                                    <Trash2 size={16} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* SUPERVISOR-SET PRICE */}
+
+                              {service.pricing_mode === 'SUPERVISOR_SET' &&
+                                role === 'SUPERVISOR' && (
+                                  <div className="border-t border-slate-200 p-3">
+                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                      <Field
+                                        label="Agreed TOP price (KES)"
+                                        required
+                                      >
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          value={item.enteredPrice}
+                                          onChange={(event) =>
+                                            handleSupervisorPriceChange(
+                                              service.id,
+                                              event.target.value
+                                            )
+                                          }
+                                          placeholder="Enter agreed amount"
+                                          className={inputClass}
+                                        />
+                                      </Field>
+
+                                      {Number(item.enteredPrice) === 0 &&
+                                        item.enteredPrice !== '' && (
+                                          <Field
+                                            label="Reason or promotion"
+                                            required
+                                          >
+                                            <input
+                                              value={item.zeroPriceReason}
+                                              onChange={(event) =>
+                                                handleZeroPriceReasonChange(
+                                                  service.id,
+                                                  event.target.value
+                                                )
+                                              }
+                                              placeholder="Explain why this service is free"
+                                              className={inputClass}
+                                            />
+                                          </Field>
+                                        )}
+                                    </div>
+
+                                    <p className="mt-2 text-xs text-slate-500">
+                                      This price is entered by the supervisor for this visit.
+                                    </p>
+                                  </div>
+                                )}
+
+                              {/* CONFIGURED ZERO-PRICE REASON */}
+
+                              {service.pricing_mode !== 'SUPERVISOR_SET' &&
+                                priceInfo.available &&
+                                priceInfo.amount === 0 && (
+                                  <div className="border-t border-slate-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                    Zero-price reason: {priceInfo.reason}
+                                  </div>
+                                )}
+
+                              {/* EMPLOYEE ASSIGNMENT */}
+
+                              {canAssignEmployees(role) && (
+                                <div className="p-3">
+                                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                      <p className="text-sm font-semibold text-slate-800">
+                                        Assign employees
+                                      </p>
+
+                                      <p className="mt-0.5 text-xs text-slate-500">
+                                        Select employees. Their registered shifts are assigned automatically.
+                                      </p>
+                                    </div>
+
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
+                                      <Users size={13} />
+                                      {item.staffAssignments.length} selected
+                                    </span>
+                                  </div>
+
+                                  {!effectiveBranchId ? (
+                                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                                      Select the servicing branch first.
+                                    </p>
+                                  ) : loadingStaff ? (
+                                    <div className="flex items-center gap-2 text-sm text-slate-500">
+                                      <Loader2 size={16} className="animate-spin" />
+                                      Loading employees...
+                                    </div>
+                                  ) : !expectedRole ? (
+                                    <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                                      The service category does not identify an eligible employee role.
+                                    </p>
+                                  ) : eligibleStaff.length === 0 ? (
+                                    <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                                      No active {expectedRole === 'CLEANER' ? 'cleaners' : 'detailers'} were found for this branch.
+                                    </p>
+                                  ) : (
+                                    <>
+                                      {/* EMPLOYEE DROPDOWN */}
+
+                                      <Field
+                                        label={`Select ${expectedRole === 'CLEANER' ? 'cleaner' : 'detailer'}`}
+                                        hint="Employees without a registered DAY or NIGHT shift cannot be selected."
+                                      >
+                                        <select
+                                          value=""
+                                          onChange={(event) => {
+                                            if (event.target.value) {
+                                              handleToggleStaff(
+                                                service.id,
+                                                event.target.value
+                                              )
+                                            }
+                                          }}
+                                          className={inputClass}
+                                        >
+                                          <option value="">
+                                            Choose an employee...
+                                          </option>
+
+                                          {eligibleStaff
+                                            .filter(
+                                              (staff) =>
+                                                !item.staffAssignments.some(
+                                                  (assignment) =>
+                                                    Number(assignment.staffId) ===
+                                                    Number(staff.id)
+                                                )
+                                            )
+                                            .map((staff) => {
+                                              const registeredShift =
+                                                normalizeShift(staff.current_shift)
+
+                                              const validShift = [
+                                                'DAY',
+                                                'NIGHT',
+                                              ].includes(registeredShift)
+
+                                              return (
+                                                <option
+                                                  key={staff.id}
+                                                  value={staff.id}
+                                                  disabled={!validShift}
+                                                >
+                                                  {getStaffName(staff)} - {staff.staff_number || 'No staff number'} Â· {validShift
+                                                    ? registeredShift
+                                                    : 'Shift not configured'}
+                                                </option>
+                                              )
+                                            })}
+                                        </select>
+                                      </Field>
+
+                                      {/* SELECTED EMPLOYEES */}
+
+                                      <div className="mt-3 space-y-2">
+                                        {item.staffAssignments.length === 0 ? (
+                                          <div className="rounded-lg border border-dashed border-slate-300 p-4 text-center">
+                                            <Users
+                                              size={22}
+                                              className="mx-auto text-slate-400"
+                                            />
+
+                                            <p className="mt-2 text-sm text-slate-500">
+                                              No employees assigned yet.
+                                            </p>
+
+                                            <p className="mt-1 text-xs text-slate-400">
+                                              Select employees using the dropdown above.
+                                            </p>
+                                          </div>
+                                        ) : (
+                                          item.staffAssignments.map(
+                                            (assignment) => {
+                                              const staff = eligibleStaff.find(
+                                                (person) =>
+                                                  Number(person.id) ===
+                                                  Number(assignment.staffId)
+                                              )
+
+                                              if (!staff) return null
+
+                                              const registeredShift =
+                                                normalizeShift(staff.current_shift)
+
+                                              return (
+                                                <div
+                                                  key={staff.id}
+                                                  className="flex flex-wrap items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3"
+                                                >
+                                                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700">
+                                                    <Users size={17} />
+                                                  </div>
+
+                                                  <div className="min-w-0 flex-1">
+                                                    <p className="truncate text-sm font-semibold text-slate-800">
+                                                      {getStaffName(staff)}
+                                                    </p>
+
+                                                    <p className="mt-0.5 text-xs text-slate-500">
+                                                      {staff.staff_number || 'No staff number'}
+                                                    </p>
+                                                  </div>
+
+                                                  <span
+                                                    className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                                                      registeredShift === 'DAY'
+                                                        ? 'bg-amber-100 text-amber-800'
+                                                        : registeredShift === 'NIGHT'
+                                                          ? 'bg-indigo-100 text-indigo-800'
+                                                          : 'bg-red-100 text-red-800'
+                                                    }`}
+                                                  >
+                                                    {registeredShift || 'Shift not configured'}
+                                                  </span>
+
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleToggleStaff(
+                                                        service.id,
+                                                        staff.id
+                                                      )
+                                                    }
+                                                    title="Remove employee"
+                                                    aria-label={`Remove ${getStaffName(staff)}`}
+                                                    className="rounded-lg border border-red-200 bg-white p-2 text-red-600 transition hover:bg-red-50"
+                                                  >
+                                                    <Trash2 size={16} />
+                                                  </button>
+                                                </div>
+                                              )
+                                            }
+                                          )
+                                        )}
+                                      </div>
+
+                                      {item.staffAssignments.length > 0 && (
+                                        <p className="mt-2 text-xs text-green-700">
+                                          <CheckCircle2
+                                            size={13}
+                                            className="mr-1 inline"
+                                          />
+                                          {item.staffAssignments.length} employee(s) assigned with their registered shifts.
+                                        </p>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              )}
+
+                              {!canAssignEmployees(role) && (
+                                <div className="p-3">
+                                  <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+                                    An ADMIN or SUPERVISOR will assign employees to this service.
+                                  </p>
+                                </div>
+                              )}
+                            </article>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SERVICE TOTAL */}
+
+                  {selectedServices.length > 0 && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                      <div>
+                        <p className="text-xs text-slate-500">
+                          Configured service total
+                        </p>
+
+                        <p className="mt-0.5 text-lg font-bold text-slate-900">
+                          {selectedServiceTotal === null
+                            ? 'Pending price'
+                            : formatKES(selectedServiceTotal)}
+                        </p>
+
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Based on the selected branch, vehicle category and any supervisor-entered prices.
+                        </p>
+                      </div>
+
+                      <div className="text-right">
+                        <p className="text-xs text-slate-500">
+                          Employee assignments
+                        </p>
+
+                        <p className="mt-0.5 text-lg font-bold text-slate-900">
+                          {selectedAssignmentCount}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {/* OWNER INFORMATION */}
+
+          {role === 'OWNER' && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              OWNER access can record a visit for an existing vehicle. Vehicle registration, service selection and employee assignment are handled by authorized operational staff.
+            </div>
+          )}
+
+          {/* VISIT DETAILS */}
+
+          <button
+            type="button"
+            onClick={() => setShowVisitDetails((current) => !current)}
+            aria-expanded={showVisitDetails}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800 transition hover:bg-blue-100"
+          >
+            <Plus
+              size={18}
+              className={`transition-transform ${
+                showVisitDetails ? 'rotate-45' : ''
+              }`}
+            />
+            {showVisitDetails ? 'Hide visit details' : 'Add visit details'}
+          </button>
+
+          {showVisitDetails && (
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <SectionHeading
+                icon={ClipboardList}
+                title="2. Visit details"
+                description="Record the mats received and any instructions for this visit."
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="Plastic mats received">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={plasticMatCount}
+                    onChange={(event) =>
+                      setPlasticMatCount(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </Field>
+
+                <Field label="Woolen mats received">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={woolenMatCount}
+                    onChange={(event) =>
+                      setWoolenMatCount(event.target.value)
+                    }
+                    className={inputClass}
+                  />
+                </Field>
+
+                <div className="sm:col-span-2">
+                  <Field label="Visit comments (optional)">
+                    <textarea
+                      rows={3}
+                      value={comment}
+                      onChange={(event) => setComment(event.target.value)}
+                      placeholder="Any additional instructions for this visit"
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* REVIEW AND SUBMIT */}
+
+          <button
+            type="button"
+            onClick={() =>
+              setShowReviewAndSubmit((current) => !current)
+            }
+            aria-expanded={showReviewAndSubmit}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800 transition hover:bg-blue-100"
+          >
+            <Plus
+              size={18}
+              className={`transition-transform ${
+                showReviewAndSubmit ? 'rotate-45' : ''
+              }`}
+            />
+            {showReviewAndSubmit
+              ? 'Hide review and submit'
+              : 'Review and submit'}
+          </button>
+
+          {showReviewAndSubmit && (
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <SectionHeading
+                icon={CheckCircle2}
+                title="4. Review and submit"
+                description="Check the details before saving the vehicle visit."
+              />
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="rounded-lg bg-slate-50 p-3">
+                  <p className="text-xs text-slate-500">Vehicle</p>
+
+                  <p className="mt-1 truncate text-sm font-semibold text-slate-900">
+                    {selectedVehicle
+                      ? selectedVehicle.registration_number
+                      : showRegistrationForm
+                        ? newVehicle.registration_number || 'New vehicle'
+                        : 'Not selected'}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-slate-50 p-3">
+                  <p className="text-xs text-slate-500">Services</p>
+
+                  <p className="mt-1 text-sm font-semibold text-slate-900">
+                    {selectedServices.length}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-slate-50 p-3">
+                  <p className="text-xs text-slate-500">Assignments</p>
+
+                  <p className="mt-1 text-sm font-semibold text-slate-900">
+                    {selectedAssignmentCount}
+                  </p>
+                </div>
+
+                <div className="rounded-lg bg-slate-50 p-3">
+                  <p className="text-xs text-slate-500">Servicing branch</p>
+
+                  <p className="mt-1 truncate text-sm font-semibold text-slate-900">
+                    {selectedBranchName || 'Not selected'}
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          <div className="pt-1">
+            <button
+              type="submit"
+              disabled={
+                submitting ||
+                (canAssignEmployees(role) && loadingStaff) ||
+                (canAddServices(role) && loadingPrices)
+              }
+              className="inline-flex w-full items-center justify-center rounded-lg bg-blue-600 px-5 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 size={18} className="mr-2 animate-spin" />
+                  Saving check-in...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={18} className="mr-2" />
+                  {selectedVehicle
+                    ? 'Submit vehicle visit'
+                    : 'Register vehicle and submit visit'}
+                </>
+              )}
+            </button>
+
+            <p className="mt-2 text-center text-xs text-slate-500">
+              Your entries are saved automatically. The saved draft is cleared only after a successful check-in.
+            </p>
+          </div>
+        </form>
+      )}
+
+      {/* SUCCESSFUL CHECK-IN SCREEN */}
+
+      {checkInCompleted && (
+        <div className="rounded-xl border border-green-200 bg-white p-6 text-center shadow-sm">
+          <CheckCircle2
+            size={42}
+            className="mx-auto text-green-600"
+          />
+
+          <h2 className="mt-3 text-lg font-bold text-slate-900">
+            Check-in completed successfully
+          </h2>
+
+          <p className="mt-2 text-sm text-slate-600">
+            The vehicle visit has been saved. You can now start another check-in.
+          </p>
+
+          <button
+            type="button"
+            onClick={handleNewCheckIn}
+            className="mt-5 inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-blue-700"
+          >
+            <Plus size={18} />
+            New check-in
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,4 +1,4 @@
-
+﻿
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
@@ -271,6 +271,7 @@ export default function CheckInPage() {
   const [plasticMatCount, setPlasticMatCount] = useState('0')
   const [woolenMatCount, setWoolenMatCount] = useState('0')
   const [comment, setComment] = useState('')
+  const [paymentMode, setPaymentMode] = useState('IMMEDIATE')
 
   // ------------------------------------------------
   // SERVICE STATE
@@ -338,6 +339,7 @@ export default function CheckInPage() {
           setPlasticMatCount(draft.plasticMatCount ?? '0')
           setWoolenMatCount(draft.woolenMatCount ?? '0')
           setComment(draft.comment || '')
+          setPaymentMode(draft.paymentMode || 'IMMEDIATE')
 
           setSelectedServiceId(draft.selectedServiceId || '')
           setSelectedServices(
@@ -563,6 +565,7 @@ export default function CheckInPage() {
       message: 'Unsupported pricing method.',
     }
   }
+
 
   const availableServices = useMemo(
     () =>
@@ -1410,6 +1413,7 @@ export default function CheckInPage() {
       plastic_mat_count: plasticCount,
       woolen_mat_count: woolenCount,
       comment: comment.trim(),
+      payment_mode: role === 'SUPERVISOR' ? paymentMode : 'IMMEDIATE',
       services: selectedServices.map((item) => {
         const servicePayload = {
           service_id: Number(item.service.id),
@@ -1545,6 +1549,7 @@ export default function CheckInPage() {
   }
 
   // ------------------------------------------------
+
   // ACCESS / LOADING STATES
   // ------------------------------------------------
 
@@ -1731,10 +1736,10 @@ export default function CheckInPage() {
                         <span className="block truncate text-xs text-slate-500">
                           {vehicle.make_model || 'Make/model not recorded'}
                           {vehicle.category_name
-                            ? ` · ${vehicle.category_name}`
+                            ? ` Â· ${vehicle.category_name}`
                             : ''}
                           {vehicle.branch_name
-                            ? ` · ${vehicle.branch_name}`
+                            ? ` Â· ${vehicle.branch_name}`
                             : ''}
                         </span>
                       </span>
@@ -1767,7 +1772,7 @@ export default function CheckInPage() {
                     <p className="text-sm text-slate-600">
                       {selectedVehicle.make_model || 'Make/model not recorded'}
                       {selectedVehicle.category_name
-                        ? ` · ${selectedVehicle.category_name}`
+                        ? ` Â· ${selectedVehicle.category_name}`
                         : ''}
                     </p>
 
@@ -2086,6 +2091,39 @@ export default function CheckInPage() {
               )}
           </section>
 
+          {/* PAYMENT MODE - SUPERVISOR ONLY */}
+
+          {role === 'SUPERVISOR' && (
+            <section className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm sm:p-5">
+              <SectionHeading
+                icon={ClipboardList}
+                title="Payment arrangement"
+                description="Choose how this visit will be paid."
+              />
+
+              <Field
+                label="Payment mode"
+                required
+                hint="For credit visits, the linked customer's credit account is charged when the visit is completed."
+              >
+                <select
+                  value={paymentMode}
+                  onChange={(event) => setPaymentMode(event.target.value)}
+                  className={inputClass}
+                >
+                  <option value="IMMEDIATE">Immediate Payment</option>
+                  <option value="CREDIT">Credit Account</option>
+                </select>
+              </Field>
+
+              {paymentMode === 'CREDIT' && (
+                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  This visit will be invoiced to the customer's credit account after service completion. The account must be active and have sufficient available credit.
+                </p>
+              )}
+            </section>
+          )}
+
           {/* SERVICES AND ASSIGNMENTS */}
 
           {canAddServices(role) && (
@@ -2148,7 +2186,7 @@ export default function CheckInPage() {
                                   value={service.id}
                                   disabled={!info.available}
                                 >
-                                  {service.name} · {getCategoryLabel(service.category)} · {priceLabel}
+                                  {service.name} Â· {getCategoryLabel(service.category)} Â· {priceLabel}
                                 </option>
                               )
                             })}
@@ -2241,9 +2279,9 @@ export default function CheckInPage() {
 
                                     <p className="mt-0.5 text-xs text-slate-500">
                                       {getCategoryLabel(service.category)}
-                                      {service.code ? ` · ${service.code}` : ''}
+                                      {service.code ? ` Â· ${service.code}` : ''}
                                       {service.duration_minutes
-                                        ? ` · ${service.duration_minutes} minutes`
+                                        ? ` Â· ${service.duration_minutes} minutes`
                                         : ''}
                                     </p>
 
@@ -2427,7 +2465,7 @@ export default function CheckInPage() {
                                                   value={staff.id}
                                                   disabled={!validShift}
                                                 >
-                                                  {getStaffName(staff)} - {staff.staff_number || 'No staff number'} · {validShift
+                                                  {getStaffName(staff)} - {staff.staff_number || 'No staff number'} Â· {validShift
                                                     ? registeredShift
                                                     : 'Shift not configured'}
                                                 </option>
@@ -2790,3 +2828,6 @@ export default function CheckInPage() {
     </div>
   )
 }
+
+
+

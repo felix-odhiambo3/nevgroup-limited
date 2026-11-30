@@ -32,6 +32,11 @@ from visits.models import (
     VisitService,
     ServiceAssignment,
 )
+from vehicles.models import CreditAccount
+from vehicles.services import (
+    CreditLedgerError,
+    create_credit_charge,
+)
 
 
 # ---------------------------------------------------------------------
@@ -39,10 +44,7 @@ from visits.models import (
 # ---------------------------------------------------------------------
 
 def _normalise_loyalty_discounts(discounts):
-    """
-    Convert loyalty discounts into a dictionary keyed by
-    VisitService primary key.
-    """
+    """Convert loyalty discounts into a dictionary keyed by VisitService ID."""
     if discounts is None:
         return {}
 
@@ -79,11 +81,7 @@ def _normalise_loyalty_discounts(discounts):
 
 
 def _normalise_idempotency_key(value, field_name="idempotency_key"):
-    """
-    Accept a UUID supplied by the client or generate one.
-
-    Clients should reuse the same UUID when retrying the same request.
-    """
+    """Accept a UUID supplied by the client or generate one."""
     if value in (None, ""):
         return uuid.uuid4()
 
@@ -96,9 +94,7 @@ def _normalise_idempotency_key(value, field_name="idempotency_key"):
 
 
 def _normalise_payment_entries(entries):
-    """
-    Validate and normalise a collection of payment tender lines.
-    """
+    """Validate and normalise a collection of payment tender lines."""
     if not isinstance(entries, (list, tuple)) or not entries:
         raise ValidationError({
             "payments": "Provide at least one payment entry."
@@ -193,11 +189,7 @@ def _normalise_reversal_amount(amount):
 
 
 def _generate_invoice_number(branch, issue_date):
-    """
-    Generate a branch-specific, year-specific invoice number.
-
-    The caller must lock the branch row before calling this function.
-    """
+    """Generate a branch-specific, year-specific invoice number."""
     prefix = f"{branch.code}-{issue_date.year}-"
 
     existing_numbers = Invoice.objects.filter(
@@ -219,11 +211,7 @@ def _generate_invoice_number(branch, issue_date):
 
 
 def _generate_receipt_number(branch, receipt_date):
-    """
-    Generate a branch-specific, year-specific receipt number.
-
-    The caller must lock the branch row before calling this function.
-    """
+    """Generate a branch-specific, year-specific receipt number."""
     prefix = f"RCPT-{branch.code}-{receipt_date.year}-"
 
     existing_numbers = PaymentCollection.objects.filter(
@@ -274,11 +262,8 @@ def _get_effective_tax_configuration(branch, issue_date):
 
 def _allocate_commission_base_equally(total_amount, assignments):
     """
-    Split a service's commission base equally among its cleaner
-    assignments.
-
-    All calculations use integer cents. Any remainder cents are
-    allocated to assignments in ascending primary-key order.
+    Split a service's commission base equally among cleaner assignments.
+    Any remainder cents go to assignments in ascending primary-key order.
     """
     ordered_assignments = sorted(
         assignments,
@@ -319,15 +304,9 @@ def _generate_cleaner_commissions(
     """
     Generate immutable cleaner commission records for an invoice.
 
-    Only CLEANER assignments qualify. DETAILER assignments are
-    deliberately excluded.
-
-    Commission is based on the invoice line's commission base,
-    which excludes bargaining discounts but is not reduced by
-    loyalty discounts.
-
-    This function must run inside the transaction that completes
-    the visit and creates the invoice.
+    Only CLEANER assignments qualify. DETAILER assignments are excluded.
+    Commission uses the invoice line's commission base, which excludes
+    bargaining discounts but is not reduced by loyalty discounts.
     """
     invoice_lines_by_service = {
         line.visit_service_id: line
@@ -354,7 +333,6 @@ def _generate_cleaner_commissions(
 
             cleaner_assignments.append(assignment)
 
-        # A service assigned only to DETAILERs has no cleaner commission.
         if not cleaner_assignments:
             continue
 
@@ -423,9 +401,7 @@ def _generate_cleaner_commissions(
                 shift=assignment.shift,
                 rate_percent=item["rate"],
                 commission_base_amount=full_commission_base,
-                allocated_commission_base_amount=(
-                    item["allocated_base"]
-                ),
+                allocated_commission_base_amount=item["allocated_base"],
                 service_commission_amount=service_commission_total,
                 earned_amount=item["earned_amount"],
             )
@@ -435,15 +411,61 @@ def _generate_cleaner_commissions(
 
 
 # ---------------------------------------------------------------------
+# Credit invoice ledger integration
+# ---------------------------------------------------------------------
+
+def _create_invoice_credit_charge(*, invoice, customer, user):
+    """
+    Create the credit ledger charge for a credit invoice.
+
+    The ledger helper performs account locking, active-status checks,
+    credit-limit validation and idempotency checks.
+
+    This function must run inside the invoice-completion transaction.
+    """
+    if customer is None:
+        raise ValidationError({
+            "credit": (
+                "This visit was selected as CREDIT, but its vehicle "
+                "does not have a linked customer. Link an active customer "
+                "before completing the visit."
+            )
+        })
+
+    try:
+        account = CreditAccount.objects.select_for_update().get(
+            customer=customer
+        )
+    except CreditAccount.DoesNotExist:
+        raise ValidationError({
+            "credit": (
+                "This customer does not have a credit account. "
+                "An active credit account is required for a credit visit."
+            )
+        })
+
+    try:
+        return create_credit_charge(
+            account_id=account.pk,
+            amount=invoice.total_amount,
+            description=f"Credit invoice {invoice.invoice_number}",
+            idempotency_key=f"invoice-credit-{invoice.pk}",
+            created_by=user,
+            reference_type="INVOICE",
+            reference_id=str(invoice.pk),
+        )
+    except CreditLedgerError as exc:
+        raise ValidationError({
+            "credit": str(exc)
+        })
+
+
+# ---------------------------------------------------------------------
 # Invoice payment calculations
 # ---------------------------------------------------------------------
 
 def _get_invoice_paid_amount(invoice):
-    """
-    Calculate net payments received against an invoice.
-
-    Reversals reduce the amount considered paid.
-    """
+    """Calculate net payments received against an invoice."""
     payments_total = (
         PaymentEntry.objects
         .filter(collection__invoice=invoice)
@@ -462,12 +484,7 @@ def _get_invoice_paid_amount(invoice):
 
 
 def _refresh_invoice_payment_status(invoice):
-    """
-    Recalculate invoice payment status from actual payment entries
-    and reversal records.
-
-    This function expects the caller to hold a lock on the invoice.
-    """
+    """Recalculate invoice payment status from actual payment entries."""
     paid_amount = _get_invoice_paid_amount(invoice)
     total_amount = money(invoice.total_amount)
 
@@ -493,11 +510,7 @@ def _refresh_invoice_payment_status(invoice):
 
 
 def get_invoice_payment_summary(invoice):
-    """
-    Return the current payment summary for an invoice.
-
-    Accepts either an Invoice instance or its primary key.
-    """
+    """Return the current payment summary for an invoice."""
     if not isinstance(invoice, Invoice):
         try:
             invoice = Invoice.objects.get(pk=invoice)
@@ -533,15 +546,13 @@ def complete_visit_and_generate_invoice(
     loyalty_discounts=None,
 ):
     """
-    Complete a visit, issue its invoice and generate cleaner
-    commissions atomically.
+    Complete a visit, issue its invoice, generate cleaner commissions
+    and, for CREDIT visits, create the corresponding ledger charge.
 
-    Payment collection is deliberately separate.
-
-    If invoice creation or commission generation fails, the entire
-    transaction is rolled back.
+    Invoice creation, credit charging, commission generation and visit
+    completion are one atomic transaction. A failure rolls everything back.
+    Payment collection remains separate for immediate-payment invoices.
     """
-
     visit = (
         Visit.objects
         .select_for_update()
@@ -570,6 +581,14 @@ def complete_visit_and_generate_invoice(
                 "An invoice already exists for this visit. "
                 "The visit cannot be completed again."
             )
+        })
+
+    if visit.payment_mode not in (
+        Visit.PaymentMode.IMMEDIATE,
+        Visit.PaymentMode.CREDIT,
+    ):
+        raise ValidationError({
+            "payment_mode": "This visit has an invalid payment mode."
         })
 
     branch = (
@@ -717,12 +736,18 @@ def complete_visit_and_generate_invoice(
     vehicle = visit.vehicle
     customer = vehicle.customer
 
+    invoice_status = (
+        Invoice.Status.CREDIT
+        if visit.payment_mode == Visit.PaymentMode.CREDIT
+        else Invoice.Status.ISSUED
+    )
+
     invoice = Invoice(
         visit=visit,
         branch=branch,
         customer=customer,
         invoice_number=invoice_number,
-        status=Invoice.Status.ISSUED,
+        status=invoice_status,
 
         customer_name=(
             customer.full_name if customer else ""
@@ -780,30 +805,34 @@ def complete_visit_and_generate_invoice(
             service_category=line_data["service_category"],
             quantity=line_data["quantity"],
             unit_price=line_data["unit_price"],
-            bargaining_discount=(
-                line_data["bargaining_discount"]
-            ),
+            bargaining_discount=line_data["bargaining_discount"],
             loyalty_discount=line_data["loyalty_discount"],
             taxable_amount=line_data["taxable_amount"],
             vat_rate=line_data["vat_rate"],
             vat_amount=line_data["vat_amount"],
             line_total=line_data["line_total"],
-            commission_base_amount=(
-                line_data["commission_base_amount"]
-            ),
+            commission_base_amount=line_data["commission_base_amount"],
             zero_price_reason=line_data["zero_price_reason"],
         )
 
         invoice_lines.append(invoice_line)
 
-    # Commission generation is part of this same atomic transaction.
-    # It uses invoice-line snapshots, not customer payment records.
+    # Keep the existing cleaner commission calculations unchanged.
     _generate_cleaner_commissions(
         invoice=invoice,
         invoice_lines=invoice_lines,
         assignments_by_service=assignments_by_service,
         branch=branch,
     )
+
+    # A CREDIT invoice is charged to the customer's credit ledger.
+    # No cash or M-PESA collection is created here.
+    if visit.payment_mode == Visit.PaymentMode.CREDIT:
+        _create_invoice_credit_charge(
+            invoice=invoice,
+            customer=customer,
+            user=user,
+        )
 
     visit.status = Visit.Status.COMPLETED
     visit.completed_at = issue_datetime
@@ -835,11 +864,7 @@ def record_payment_collection(
 
     A collection can contain multiple tender lines, for example
     CASH plus MPESA, and generates one receipt.
-
-    The invoice is locked before balance validation so simultaneous
-    collections cannot overpay it.
     """
-
     key = _normalise_idempotency_key(idempotency_key)
     normalised_entries = _normalise_payment_entries(payments)
 
@@ -863,10 +888,7 @@ def record_payment_collection(
             )
         )
 
-        if (
-            existing.invoice_id != invoice_id
-            or actual != expected
-        ):
+        if existing.invoice_id != invoice_id or actual != expected:
             raise ValidationError({
                 "idempotency_key": (
                     "This idempotency key has already been used "
@@ -908,10 +930,7 @@ def record_payment_collection(
             )
         )
 
-        if (
-            existing.invoice_id != invoice.pk
-            or actual != expected
-        ):
+        if existing.invoice_id != invoice.pk or actual != expected:
             raise ValidationError({
                 "idempotency_key": (
                     "This idempotency key has already been used "
@@ -959,7 +978,7 @@ def record_payment_collection(
     if collection_total > current_balance:
         raise ValidationError({
             "payments": (
-                f"Payment exceeds the outstanding invoice balance. "
+                "Payment exceeds the outstanding invoice balance. "
                 f"Outstanding balance: KES {current_balance}."
             )
         })
@@ -1020,11 +1039,9 @@ def reverse_payment(
     Record a full or partial reversal of an existing payment.
 
     The original PaymentEntry is never edited or deleted.
-
     Multiple partial reversals are allowed provided their combined
     amount does not exceed the original payment.
     """
-
     key = _normalise_idempotency_key(idempotency_key)
     reversal_amount = _normalise_reversal_amount(amount)
     reason = (reason or "").strip()
@@ -1063,9 +1080,7 @@ def reverse_payment(
     payment_reference = (
         PaymentEntry.objects
         .filter(pk=payment_entry_id)
-        .values(
-            "collection__invoice_id",
-        )
+        .values("collection__invoice_id")
         .first()
     )
 

@@ -19,6 +19,7 @@ import {
   BadgeDollarSign,
   MapPin,
   Percent,
+  CreditCard,
 } from 'lucide-react'
 
 import { useAuth } from '../../features/auth/AuthContext'
@@ -92,6 +93,11 @@ const navigation = [
         name: 'Make Payment',
         path: '/make-payment',
         icon: Wallet,
+      },
+      {
+        name: 'Credit Accounts',
+        path: '/credit-accounts',
+        icon: CreditCard,
       },
       {
         name: 'Payment Collections',

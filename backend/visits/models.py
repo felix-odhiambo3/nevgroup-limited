@@ -17,6 +17,10 @@ class Visit(models.Model):
         COMPLETED = 'COMPLETED', 'Completed'
         CANCELLED = 'CANCELLED', 'Cancelled'
 
+    class PaymentMode(models.TextChoices):
+        IMMEDIATE = 'IMMEDIATE', 'Immediate Payment'
+        CREDIT = 'CREDIT', 'Credit Account'
+
     vehicle = models.ForeignKey(
         Vehicle,
         on_delete=models.PROTECT,
@@ -37,6 +41,15 @@ class Visit(models.Model):
         choices=Status.choices,
         default=Status.CHECKED_IN,
     )
+
+    # The supervisor selects this at intake.
+    # Existing visits remain immediate-payment visits.
+    payment_mode = models.CharField(
+        max_length=20,
+        choices=PaymentMode.choices,
+        default=PaymentMode.IMMEDIATE,
+    )
+
     arrival_time = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 

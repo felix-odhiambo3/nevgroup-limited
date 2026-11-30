@@ -13,7 +13,7 @@ from services.models import (
     BranchServiceCategoryPrice,
 )
 from staff.models import StaffProfile
-from vehicles.models import Vehicle
+from vehicles.models import Vehicle, CreditAccount
 from vehicles.serializers import VehicleSerializer
 
 from .models import Visit, ServiceAssignment
@@ -104,6 +104,12 @@ class VehicleIntakeWorkflowSerializer(serializers.Serializer):
         required=False,
     )
 
+    payment_mode = serializers.ChoiceField(
+        choices=Visit.PaymentMode.choices,
+        required=False,
+        default=Visit.PaymentMode.IMMEDIATE,
+    )
+
     plastic_mat_count = serializers.IntegerField(
         min_value=0,
         required=False,
@@ -165,6 +171,8 @@ class VehicleIntakeWorkflowView(APIView):
 
     Every new employee assignment must include an explicit DAY
     or NIGHT shift.
+
+    Only SUPERVISOR accounts may select CREDIT payment mode.
     """
 
     permission_classes = [IsAuthenticated]
@@ -345,6 +353,31 @@ class VehicleIntakeWorkflowView(APIView):
 
         return None, vehicle_serializer, True
 
+    def validate_credit_account(self, vehicle):
+        if not vehicle.customer_id:
+            raise ValidationError({
+                'payment_mode': (
+                    'This vehicle has no linked customer. '
+                    'Link it to a customer with an active credit account '
+                    'before selecting CREDIT.'
+                )
+            })
+
+        has_active_account = CreditAccount.objects.filter(
+            customer_id=vehicle.customer_id,
+            status=CreditAccount.Status.ACTIVE,
+            customer__is_active=True,
+        ).exists()
+
+        if not has_active_account:
+            raise ValidationError({
+                'payment_mode': (
+                    'This vehicle does not have an active customer credit '
+                    'account. Select IMMEDIATE or arrange an active credit '
+                    'account before proceeding.'
+                )
+            })
+
     def validate_service_pricing(
         self,
         request,
@@ -373,7 +406,7 @@ class VehicleIntakeWorkflowView(APIView):
                 raise ValidationError({
                     'services': (
                         f'{service.name} has a zero price but no reason '
-                        f'or promotion is configured.'
+                        'or promotion is configured.'
                     )
                 })
 
@@ -656,6 +689,20 @@ class VehicleIntakeWorkflowView(APIView):
         input_serializer.is_valid(raise_exception=True)
         data = input_serializer.validated_data
 
+        payment_mode = data.get(
+            'payment_mode',
+            Visit.PaymentMode.IMMEDIATE,
+        )
+
+        # CREDIT selection is exclusively controlled by SUPERVISOR.
+        if (
+            payment_mode == Visit.PaymentMode.CREDIT
+            and role != 'SUPERVISOR'
+        ):
+            raise PermissionDenied(
+                'Only a SUPERVISOR can select CREDIT payment mode.'
+            )
+
         servicing_branch, staff_profile = (
             self.resolve_servicing_branch(request, data)
         )
@@ -674,6 +721,9 @@ class VehicleIntakeWorkflowView(APIView):
         if is_new_vehicle:
             vehicle = vehicle_serializer.save()
 
+        if payment_mode == Visit.PaymentMode.CREDIT:
+            self.validate_credit_account(vehicle)
+
         prepared_services = self.prepare_services(
             request=request,
             data=data,
@@ -685,6 +735,7 @@ class VehicleIntakeWorkflowView(APIView):
             vehicle=vehicle,
             branch=servicing_branch,
             checked_in_by=request.user,
+            payment_mode=payment_mode,
             plastic_mat_count=data.get('plastic_mat_count', 0),
             woolen_mat_count=data.get('woolen_mat_count', 0),
             comment=data.get('comment', '').strip(),

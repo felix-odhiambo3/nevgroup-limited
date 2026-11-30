@@ -14,6 +14,7 @@ from vehicles.models import Vehicle
 
 from .models import Visit, VisitService, ServiceAssignment
 
+
 class VisitSerializer(serializers.ModelSerializer):
     vehicle_registration = serializers.CharField(
         source='vehicle.registration_number',
@@ -70,6 +71,7 @@ class VisitSerializer(serializers.ModelSerializer):
             'checked_in_by',
             'checked_in_by_name',
             'status',
+            'payment_mode',
             'arrival_time',
             'completed_at',
             'plastic_mat_count',
@@ -83,6 +85,7 @@ class VisitSerializer(serializers.ModelSerializer):
             'id',
             'checked_in_by',
             'status',
+            'payment_mode',
             'arrival_time',
             'completed_at',
             'created_at',
@@ -144,6 +147,7 @@ class VisitSerializer(serializers.ModelSerializer):
 
         return super().create(validated_data)
 
+
 class VisitServiceSerializer(serializers.ModelSerializer):
 
     service_name = serializers.CharField(read_only=True)
@@ -159,8 +163,6 @@ class VisitServiceSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
-    # Only used when a supervisor adds a TOP service.
-    # This is not the historical price field.
     price = serializers.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -287,7 +289,6 @@ class VisitServiceSerializer(serializers.ModelSerializer):
         if service is None:
             return attrs
 
-        request = self.context['request']
         pricing_mode = service.pricing_mode
 
         supplied_price = 'price' in self.initial_data
@@ -479,6 +480,7 @@ class VisitServiceSerializer(serializers.ModelSerializer):
             added_by=request.user,
         )
 
+
 class ServiceAssignmentSerializer(serializers.ModelSerializer):
     staff_name = serializers.CharField(
         source='staff.user.get_full_name',
@@ -567,6 +569,7 @@ class ServiceAssignmentSerializer(serializers.ModelSerializer):
 
         return obj.get_shift_display()
 
+
 class MyDayAssignmentSerializer(serializers.ModelSerializer):
     """Safe assignment details for the assigned employee only."""
 
@@ -646,6 +649,7 @@ class MyDayAssignmentSerializer(serializers.ModelSerializer):
             obj.is_active
             and obj.completed_at is None
         )
+
 
 class ServiceAssignmentRemovalSerializer(serializers.Serializer):
     removal_reason = serializers.CharField(

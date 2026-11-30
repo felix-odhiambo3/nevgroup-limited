@@ -71,6 +71,12 @@ export const ROUTE_PERMISSIONS = Object.freeze({
   ROLES.ADMIN,
   ],
 
+  '/credit-accounts': [
+    ROLES.OWNER,
+    ROLES.ADMIN,
+    ROLES.ACCOUNTS,
+  ],
+
   '/staff': [
     ROLES.OWNER,
     ROLES.ADMIN,

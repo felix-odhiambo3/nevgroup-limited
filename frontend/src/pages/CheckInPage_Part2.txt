@@ -1,0 +1,981 @@
+﻿  const availableServices = useMemo(
+    () =>
+      services.filter((service) => {
+        if (!service.is_active) return false
+
+        if (
+          service.pricing_mode === 'SUPERVISOR_SET' &&
+          role !== 'SUPERVISOR'
+        ) {
+          return false
+        }
+
+        return !selectedServices.some(
+          (item) =>
+            Number(item.service.id) === Number(service.id)
+        )
+      }),
+    [services, selectedServices, role]
+  )
+
+  const selectedServiceTotal = useMemo(() => {
+    let total = 0
+
+    for (const item of selectedServices) {
+      const service = item.service
+
+      if (service.pricing_mode === 'SUPERVISOR_SET') {
+        if (item.enteredPrice === '' || item.enteredPrice === null) {
+          return null
+        }
+
+        const amount = Number(item.enteredPrice)
+        if (!Number.isFinite(amount)) return null
+
+        total += amount
+        continue
+      }
+
+      const branchPrice = branchPrices.find(
+        (price) =>
+          Number(price.service) === Number(service.id) &&
+          price.is_active
+      )
+
+      if (!branchPrice) return null
+
+      if (service.pricing_mode === 'FIXED') {
+        if (branchPrice.price === null) return null
+        total += Number(branchPrice.price)
+        continue
+      }
+
+      if (service.pricing_mode === 'VEHICLE_CATEGORY') {
+        if (!selectedVehicleCategoryId) return null
+
+        const categoryPrice = categoryPrices.find(
+          (price) =>
+            Number(price.branch_service_price) ===
+              Number(branchPrice.id) &&
+            Number(price.vehicle_category) ===
+              Number(selectedVehicleCategoryId) &&
+            price.is_active
+        )
+
+        if (!categoryPrice) return null
+        total += Number(categoryPrice.price)
+        continue
+      }
+
+      return null
+    }
+
+    return total
+  }, [
+    selectedServices,
+    branchPrices,
+    categoryPrices,
+    selectedVehicleCategoryId,
+  ])
+
+  const selectedAssignmentCount = useMemo(
+    () =>
+      selectedServices.reduce(
+        (total, item) => total + item.staffAssignments.length,
+        0
+      ),
+    [selectedServices]
+  )
+
+  const selectedBranchName = canChooseBranch(role)
+    ? branches.find(
+        (branch) =>
+          String(branch.id) === String(servicingBranchId)
+      )?.name || ''
+    : ownBranchName
+
+  // ------------------------------------------------
+  // LOAD INITIAL DATA
+  // ------------------------------------------------
+
+  useEffect(() => {
+    let active = true
+
+    const loadInitialData = async () => {
+      setLoading(true)
+      setError('')
+
+      try {
+        const requests = [
+          getVehicleCategories(),
+          getServices(),
+        ]
+
+        if (canViewCustomers(role)) {
+          requests.push(getCustomers())
+        }
+
+        if (canChooseBranch(role)) {
+          requests.push(getBranches())
+        }
+
+        if (['SUPERVISOR', 'DETAILER'].includes(role)) {
+          requests.push(getMyStaffProfile())
+        }
+
+        const results = await Promise.all(requests)
+
+        if (!active) return
+
+        let index = 0
+
+        setCategories(results[index++] || [])
+
+        setServices(
+          (results[index++] || []).filter(
+            (service) => service.is_active
+          )
+        )
+
+        if (canViewCustomers(role)) {
+          setCustomers(results[index++] || [])
+        }
+
+        if (canChooseBranch(role)) {
+          setBranches(results[index++] || [])
+        }
+
+        if (['SUPERVISOR', 'DETAILER'].includes(role)) {
+          const profile = results[index]
+          setStaffProfile(profile)
+
+          const branchId = getBranchId(profile)
+
+          if (branchId) {
+            // The employee's assigned branch is authoritative.
+            setRegistrationBranchId(String(branchId))
+            setServicingBranchId(String(branchId))
+          } else {
+            setError(
+              'Your staff profile has no assigned branch. Ask an administrator to assign your branch before using Check-in.'
+            )
+          }
+        }
+      } catch (loadError) {
+        if (active) setError(getErrorMessage(loadError))
+      } finally {
+        if (active) setLoading(false)
+      }
+    }
+
+    if (role) loadInitialData()
+
+    return () => {
+      active = false
+    }
+  }, [role])
+
+  // ------------------------------------------------
+  // LOAD BRANCH PRICING
+  // ------------------------------------------------
+
+  useEffect(() => {
+    let active = true
+
+    if (!effectiveBranchId || !canAddServices(role)) {
+      setBranchPrices([])
+      setCategoryPrices([])
+      setLoadingPrices(false)
+
+      return () => {
+        active = false
+      }
+    }
+
+    const loadPricing = async () => {
+      setLoadingPrices(true)
+
+      try {
+        const [prices, categoryPriceResults] = await Promise.all([
+          getBranchServicePrices({
+            branch: effectiveBranchId,
+          }),
+          getBranchServiceCategoryPrices({
+            branch: effectiveBranchId,
+          }),
+        ])
+
+        if (!active) return
+
+        setBranchPrices(prices.filter((item) => item.is_active))
+        setCategoryPrices(
+          categoryPriceResults.filter((item) => item.is_active)
+        )
+      } catch (loadError) {
+        if (active) {
+          setBranchPrices([])
+          setCategoryPrices([])
+          setError(
+            `Unable to load branch service prices: ${getErrorMessage(loadError)}`
+          )
+        }
+      } finally {
+        if (active) setLoadingPrices(false)
+      }
+    }
+
+    loadPricing()
+
+    return () => {
+      active = false
+    }
+  }, [role, effectiveBranchId])
+
+  // ------------------------------------------------
+  // LOAD STAFF FOR THE SERVICING BRANCH
+  // ------------------------------------------------
+
+  useEffect(() => {
+    let active = true
+
+    if (!canAssignEmployees(role) || !effectiveBranchId) {
+      setBranchStaff([])
+      setLoadingStaff(false)
+
+      return () => {
+        active = false
+      }
+    }
+
+    const loadStaff = async () => {
+      setLoadingStaff(true)
+
+      try {
+        const results = await getBranchStaff({
+          branch_id: effectiveBranchId,
+        })
+
+        if (!active) return
+
+        setBranchStaff(
+          results.filter(
+            (staff) =>
+              staff.employment_status === 'ACTIVE' &&
+              !staff.is_archived
+          )
+        )
+      } catch (loadError) {
+        if (active) {
+          setBranchStaff([])
+          setError(
+            `Unable to load employees for assignment: ${getErrorMessage(loadError)}`
+          )
+        }
+      } finally {
+        if (active) setLoadingStaff(false)
+      }
+    }
+
+    loadStaff()
+
+    return () => {
+      active = false
+    }
+  }, [role, effectiveBranchId])
+
+  // ------------------------------------------------
+  // VEHICLE SEARCH
+  // ------------------------------------------------
+
+  useEffect(() => {
+    let active = true
+
+    if (normalizedSearch.length < 2 || selectedVehicle) {
+      setVehicles([])
+      setSearching(false)
+
+      return () => {
+        active = false
+      }
+    }
+
+    setSearching(true)
+
+    const timeoutId = setTimeout(async () => {
+      try {
+        const results = await getVehicles({
+          search: normalizedSearch,
+        })
+
+        if (active) setVehicles(results)
+      } catch (searchError) {
+        if (active) {
+          setVehicles([])
+          setError(getErrorMessage(searchError))
+        }
+      } finally {
+        if (active) setSearching(false)
+      }
+    }, 300)
+
+    return () => {
+      active = false
+      clearTimeout(timeoutId)
+    }
+  }, [normalizedSearch, selectedVehicle])
+
+  // ------------------------------------------------
+  // MAKE / MODEL SUGGESTIONS
+  // ------------------------------------------------
+
+  useEffect(() => {
+    let active = true
+    const makeModel = newVehicle.make_model.trim()
+
+    if (makeModel.length < 2) {
+      setMakeModelSuggestions([])
+      setSearchingModels(false)
+
+      return () => {
+        active = false
+      }
+    }
+
+    setSearchingModels(true)
+
+    const timeoutId = setTimeout(async () => {
+      try {
+        const results = await getVehicles({
+          search: makeModel,
+        })
+
+        if (!active) return
+
+        const uniqueModels = [
+          ...new Set(
+            results
+              .map((vehicle) => vehicle.make_model?.trim())
+              .filter(Boolean)
+          ),
+        ]
+
+        setMakeModelSuggestions(uniqueModels.slice(0, 15))
+      } catch {
+        if (active) setMakeModelSuggestions([])
+      } finally {
+        if (active) setSearchingModels(false)
+      }
+    }, 300)
+
+    return () => {
+      active = false
+      clearTimeout(timeoutId)
+    }
+  }, [newVehicle.make_model])
+
+  // ------------------------------------------------
+  // VEHICLE HANDLERS
+  // ------------------------------------------------
+
+  const updateNewVehicle = (field, value) => {
+    setNewVehicle((current) => ({
+      ...current,
+      [field]:
+        field === 'registration_number'
+          ? normalizeRegistration(value)
+          : value,
+    }))
+  }
+
+  const handleSearchChange = (value) => {
+    const registration = normalizeRegistration(value)
+
+    setSearch(registration)
+    setSelectedVehicle(null)
+    setVehicles([])
+    setError('')
+    setSuccess('')
+
+    setNewVehicle((current) => ({
+      ...current,
+      registration_number: registration,
+    }))
+  }
+
+  const handleSelectVehicle = (vehicle) => {
+    if (!vehicle.is_active) {
+      setError(
+        'This vehicle is inactive. An administrator must reactivate it before a new visit can be created.'
+      )
+      return
+    }
+
+    setSelectedVehicle(vehicle)
+    setSearch(normalizeRegistration(vehicle.registration_number))
+    setVehicles([])
+    setError('')
+    setSuccess('')
+  }
+
+  const handleChangeVehicle = () => {
+    setSelectedVehicle(null)
+    setSearch('')
+    setVehicles([])
+    setNewVehicle(emptyVehicle)
+    setError('')
+    setSuccess('')
+  }
+
+  // ------------------------------------------------
+  // CATEGORY HANDLER
+  // ------------------------------------------------
+
+  const handleCreateCategory = async () => {
+    setError('')
+    setSuccess('')
+
+    if (!canCreateCategory(role)) {
+      setError(
+        'Only ADMIN and SUPERVISOR can create vehicle categories.'
+      )
+      return
+    }
+
+    const name = newCategoryName.trim()
+
+    if (!name) {
+      setError('Enter the new vehicle category name.')
+      return
+    }
+
+    setSavingCategory(true)
+
+    try {
+      const createdCategory = await createVehicleCategory({ name })
+
+      setCategories((current) => {
+        const exists = current.some(
+          (category) =>
+            Number(category.id) === Number(createdCategory.id)
+        )
+
+        return exists
+          ? current
+          : [...current, createdCategory].sort(
+              (a, b) => a.name.localeCompare(b.name)
+            )
+      })
+
+      setNewVehicle((current) => ({
+        ...current,
+        category: String(createdCategory.id),
+      }))
+
+      setNewCategoryName('')
+      setShowCategoryForm(false)
+
+      setSuccess(
+        `Category "${createdCategory.name}" created and selected.`
+      )
+    } catch (saveError) {
+      setError(getErrorMessage(saveError))
+    } finally {
+      setSavingCategory(false)
+    }
+  }
+
+  // ------------------------------------------------
+  // SERVICE HANDLERS
+  // ------------------------------------------------
+
+  const handleAddService = () => {
+    setError('')
+    setSuccess('')
+
+    if (!selectedServiceId) {
+      setError('Choose a service first.')
+      return
+    }
+
+    const service = services.find(
+      (item) => Number(item.id) === Number(selectedServiceId)
+    )
+
+    if (!service || !service.is_active) {
+      setError('The selected service is unavailable.')
+      return
+    }
+
+    if (
+      service.pricing_mode === 'SUPERVISOR_SET' &&
+      role !== 'SUPERVISOR'
+    ) {
+      setError('Only a SUPERVISOR can add this service.')
+      return
+    }
+
+    if (
+      selectedServices.some(
+        (item) => Number(item.service.id) === Number(service.id)
+      )
+    ) {
+      setError('This service has already been added.')
+      return
+    }
+
+    const priceInfo = getServicePriceInfo(service)
+
+    if (!priceInfo.available) {
+      setError(priceInfo.message)
+      return
+    }
+
+    setSelectedServices((current) => [
+      ...current,
+      {
+        service,
+        staffAssignments: [],
+        enteredPrice: '',
+        zeroPriceReason: '',
+      },
+    ])
+
+    setSelectedServiceId('')
+  }
+
+  const handleRemoveService = (serviceId) => {
+    setSelectedServices((current) =>
+      current.filter(
+        (item) => Number(item.service.id) !== Number(serviceId)
+      )
+    )
+  }
+
+  // ------------------------------------------------
+  // AUTOMATIC EMPLOYEE SHIFT ASSIGNMENT
+  // ------------------------------------------------
+
+  const handleToggleStaff = (serviceId, staffId) => {
+    const id = Number(staffId)
+
+    const staff = branchStaff.find(
+      (person) => Number(person.id) === id
+    )
+
+    if (!staff) return
+
+    const registeredShift = normalizeShift(staff.current_shift)
+
+    if (!['DAY', 'NIGHT'].includes(registeredShift)) {
+      setError(
+        `${getStaffName(staff)} does not have a valid registered shift. Ask an administrator to update the staff profile.`
+      )
+      return
+    }
+
+    setError('')
+
+    setSelectedServices((current) =>
+      current.map((item) => {
+        if (Number(item.service.id) !== Number(serviceId)) {
+          return item
+        }
+
+        const existing = item.staffAssignments.some(
+          (assignment) => Number(assignment.staffId) === id
+        )
+
+        return {
+          ...item,
+          staffAssignments: existing
+            ? item.staffAssignments.filter(
+                (assignment) => Number(assignment.staffId) !== id
+              )
+            : [
+                ...item.staffAssignments,
+                {
+                  staffId: id,
+                  shift: registeredShift,
+                },
+              ],
+        }
+      })
+    )
+  }
+
+  const handleSupervisorPriceChange = (serviceId, value) => {
+    setSelectedServices((current) =>
+      current.map((item) =>
+        Number(item.service.id) === Number(serviceId)
+          ? { ...item, enteredPrice: value }
+          : item
+      )
+    )
+  }
+
+  const handleZeroPriceReasonChange = (serviceId, value) => {
+    setSelectedServices((current) =>
+      current.map((item) =>
+        Number(item.service.id) === Number(serviceId)
+          ? { ...item, zeroPriceReason: value }
+          : item
+      )
+    )
+  }
+
+  // ------------------------------------------------
+  // FORM VALIDATION AND SUBMISSION
+  // ------------------------------------------------
+
+  const handleSubmit = async (event) => {
+    event.preventDefault()
+
+    if (submitting) return
+
+    setError('')
+    setSuccess('')
+    setCheckInCompleted(false)
+
+    if (!canCreateVisit(role)) {
+      setError('Your account cannot create vehicle visits.')
+      return
+    }
+
+    const usingExistingVehicle = Boolean(selectedVehicle)
+
+    if (!usingExistingVehicle && !canCreateVehicle(role)) {
+      setError(
+        'Your account cannot register new vehicles. Select an existing vehicle.'
+      )
+      return
+    }
+
+    if (canChooseBranch(role) && !servicingBranchId) {
+      setError('Select the servicing branch.')
+      return
+    }
+
+    if (
+      ['SUPERVISOR', 'DETAILER'].includes(role) &&
+      !ownBranchId
+    ) {
+      setError('Your staff profile has no assigned branch.')
+      return
+    }
+
+    if (
+      !usingExistingVehicle &&
+      canChooseBranch(role) &&
+      !registrationBranchId
+    ) {
+      setError('Select the vehicle registration branch.')
+      return
+    }
+
+    if (!usingExistingVehicle) {
+      if (!newVehicle.registration_number.trim()) {
+        setError('Enter the vehicle registration number.')
+        return
+      }
+
+      if (!newVehicle.make_model.trim()) {
+        setError('Enter the vehicle make and model.')
+        return
+      }
+
+      if (!newVehicle.category) {
+        setError('Select the vehicle category.')
+        return
+      }
+    }
+
+    const plasticCount = Number(plasticMatCount)
+    const woolenCount = Number(woolenMatCount)
+
+    if (
+      !Number.isInteger(plasticCount) ||
+      plasticCount < 0 ||
+      !Number.isInteger(woolenCount) ||
+      woolenCount < 0
+    ) {
+      setError(
+        'Mat counts must be whole numbers of zero or greater.'
+      )
+      return
+    }
+
+    if (
+      canAddServices(role) &&
+      selectedServices.length === 0
+    ) {
+      setError('Add at least one service to this vehicle visit.')
+      return
+    }
+
+    if (canAddServices(role) && loadingPrices) {
+      setError('Wait for branch pricing to finish loading.')
+      return
+    }
+
+    // Validate configured prices and supervisor-entered prices.
+    for (const item of selectedServices) {
+      const service = item.service
+
+      if (service.pricing_mode === 'SUPERVISOR_SET') {
+        if (role !== 'SUPERVISOR') {
+          setError(
+            `Only a SUPERVISOR can add ${service.name} and enter its price.`
+          )
+          return
+        }
+
+        if (
+          item.enteredPrice === '' ||
+          !Number.isFinite(Number(item.enteredPrice)) ||
+          Number(item.enteredPrice) < 0
+        ) {
+          setError(`Enter a valid agreed price for ${service.name}.`)
+          return
+        }
+
+        if (
+          Number(item.enteredPrice) === 0 &&
+          !item.zeroPriceReason.trim()
+        ) {
+          setError(
+            `Enter a reason or promotion for the zero-priced ${service.name}.`
+          )
+          return
+        }
+      } else {
+        const priceInfo = getServicePriceInfo(service)
+
+        if (!priceInfo.available) {
+          setError(`${service.name}: ${priceInfo.message}`)
+          return
+        }
+
+        if (
+          priceInfo.amount === 0 &&
+          !priceInfo.reason.trim()
+        ) {
+          setError(
+            `A reason or promotion must be configured for zero-priced ${service.name}.`
+          )
+          return
+        }
+      }
+    }
+
+    // Validate employee assignments and registered shifts.
+    if (canAssignEmployees(role)) {
+      if (loadingStaff) {
+        setError(
+          'Wait for the eligible employee list to finish loading.'
+        )
+        return
+      }
+
+      const unassignedServices = selectedServices.filter(
+        (item) => item.staffAssignments.length === 0
+      )
+
+      if (unassignedServices.length > 0) {
+        setError(
+          `Assign at least one eligible employee to each service: ${unassignedServices
+            .map((item) => item.service.name)
+            .join(', ')}.`
+        )
+        return
+      }
+
+      for (const item of selectedServices) {
+        const expectedRole = getEligibleRole(item.service.category)
+
+        const eligibleStaff = branchStaff.filter(
+          (staff) => staff.role === expectedRole
+        )
+
+        const eligibleIds = eligibleStaff.map(
+          (staff) => Number(staff.id)
+        )
+
+        const invalidStaff = item.staffAssignments.some(
+          (assignment) =>
+            !eligibleIds.includes(Number(assignment.staffId))
+        )
+
+        if (invalidStaff) {
+          setError(
+            `One or more selected employees are not eligible for ${item.service.name}.`
+          )
+          return
+        }
+
+        const invalidShift = item.staffAssignments.some(
+          (assignment) => {
+            const staff = eligibleStaff.find(
+              (person) =>
+                Number(person.id) === Number(assignment.staffId)
+            )
+
+            const registeredShift = normalizeShift(
+              staff?.current_shift
+            )
+
+            return (
+              !['DAY', 'NIGHT'].includes(registeredShift) ||
+              assignment.shift !== registeredShift
+            )
+          }
+        )
+
+        if (invalidShift) {
+          setError(
+            `The registered shift for one or more assigned employees on ${item.service.name} is missing or has changed. Remove and reassign those employees.`
+          )
+          return
+        }
+      }
+    }
+
+    // Build submission payload.
+    const payload = {
+      plastic_mat_count: plasticCount,
+      woolen_mat_count: woolenCount,
+      comment: comment.trim(),
+      services: selectedServices.map((item) => {
+        const servicePayload = {
+          service_id: Number(item.service.id),
+          staff_assignments: item.staffAssignments.map(
+            (assignment) => ({
+              staff_id: Number(assignment.staffId),
+              shift: normalizeShift(assignment.shift),
+            })
+          ),
+        }
+
+        if (item.service.pricing_mode === 'SUPERVISOR_SET') {
+          servicePayload.price = Number(item.enteredPrice)
+
+          if (Number(item.enteredPrice) === 0) {
+            servicePayload.zero_price_reason =
+              item.zeroPriceReason.trim()
+          }
+        }
+
+        return servicePayload
+      }),
+    }
+
+    if (usingExistingVehicle) {
+      payload.vehicle_id = Number(selectedVehicle.id)
+    } else {
+      payload.vehicle = {
+        registration_number: normalizeRegistration(
+          newVehicle.registration_number
+        ),
+        make_model: newVehicle.make_model.trim(),
+        category: Number(newVehicle.category),
+        customer: selectedCustomerId
+          ? Number(selectedCustomerId)
+          : null,
+        no_plastic_mat: normalizeVehicleInstruction(
+          newVehicle.no_plastic_mat
+        ),
+        no_woolen_mat: normalizeVehicleInstruction(
+          newVehicle.no_woolen_mat
+        ),
+        special_concerns: newVehicle.special_concerns.trim(),
+      }
+
+      payload.registration_branch_id = Number(
+        canChooseBranch(role)
+          ? registrationBranchId
+          : ownBranchId
+      )
+    }
+
+    payload.branch_id = Number(
+      canChooseBranch(role)
+        ? servicingBranchId
+        : ownBranchId
+    )
+
+    setSubmitting(true)
+
+    try {
+      const result = await createVehicleIntakeWorkflow(payload)
+
+      setCheckInCompleted(true)
+
+      // Remove the saved draft only after the backend confirms success.
+      if (draftKey) {
+        try {
+          localStorage.removeItem(draftKey)
+          setDraftSaved(false)
+        } catch (storageError) {
+          console.error(
+            'Unable to clear completed check-in draft:',
+            storageError
+          )
+        }
+      }
+
+      const vehicleRegistration =
+        result.visit?.vehicle_registration ||
+        selectedVehicle?.registration_number ||
+        newVehicle.registration_number
+
+      const visitNumber = result.visit?.id
+      const serviceCount = result.services?.length || 0
+
+      const assignmentCount = (
+        result.services || []
+      ).reduce(
+        (total, item) =>
+          total + (item.assignments?.length || 0),
+        0
+      )
+
+      const vehicleAction = result.vehicle_created
+        ? 'Vehicle registered'
+        : 'Existing vehicle selected'
+
+      setSuccess(
+        `${vehicleAction} successfully. Visit #${visitNumber} created for ${vehicleRegistration}. ${serviceCount} service(s) and ${assignmentCount} employee assignment(s) saved successfully.`
+      )
+
+      setSelectedVehicle(null)
+      setVehicles([])
+      setSearch('')
+      setNewVehicle(emptyVehicle)
+      setSelectedCustomerId('')
+
+      setPlasticMatCount('0')
+      setWoolenMatCount('0')
+      setComment('')
+
+      setSelectedServices([])
+      setSelectedServiceId('')
+
+      setShowCategoryForm(false)
+      setNewCategoryName('')
+      setShowOptionalVehicleFields(false)
+      setShowReviewAndSubmit(false)
+      setShowVisitDetails(false)
+    } catch (submitError) {
+      setCheckInCompleted(false)
+      setError(getErrorMessage(submitError))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleNewCheckIn = () => {
+    setCheckInCompleted(false)
+    setError('')
+    setSuccess('')
+  }
+
+  // ------------------------------------------------
