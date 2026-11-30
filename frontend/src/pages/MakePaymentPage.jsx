@@ -1,6 +1,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { RefreshCw, Search, Wallet } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import {
+  RefreshCw,
+  Search,
+  Wallet,
+  Clock,
+  X,
+  FileText,
+} from 'lucide-react'
 
 import { getInvoices } from '../api/payments'
 import MakePaymentModal from '../components/payments/MakePaymentModal'
@@ -61,12 +69,150 @@ function getErrorMessage(error) {
   return 'Unable to load invoices. Please try again.'
 }
 
+function isCreditInvoice(invoice) {
+  const status = String(invoice?.status || '').toLowerCase()
+  const paymentType = String(
+    invoice?.payment_type ||
+    invoice?.payment_method ||
+    invoice?.payment_mode ||
+    ''
+  ).toLowerCase()
+
+  return (
+    status === 'credit' ||
+    paymentType === 'credit' ||
+    invoice?.is_credit === true
+  )
+}
+
+function InvoiceDetails({ invoice }) {
+  const summary = invoice?.payment_summary || {}
+
+  const vehicleRegistration =
+    invoice?.vehicle_registration ||
+    invoice?.vehicle_reg ||
+    invoice?.registration_number ||
+    invoice?.vehicle?.registration_number ||
+    invoice?.vehicle?.registration ||
+    '—'
+
+  const services = invoice?.services || invoice?.invoice_lines || []
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl bg-slate-50 p-5">
+        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Invoice number
+        </p>
+        <p className="mt-2 text-2xl font-black text-slate-900">
+          {invoice.invoice_number || `Invoice #${invoice.id}`}
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 p-4">
+          <p className="text-xs text-slate-500">Customer</p>
+          <p className="mt-1 font-bold text-slate-900">
+            {invoice.customer_name || 'Walk-in customer'}
+          </p>
+          <p className="mt-1 text-sm text-slate-500">
+            {invoice.customer_phone || 'No phone number'}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 p-4">
+          <p className="text-xs text-slate-500">Vehicle registration</p>
+          <p className="mt-1 font-bold text-slate-900">
+            {vehicleRegistration}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 p-4">
+          <p className="text-xs text-slate-500">Branch</p>
+          <p className="mt-1 font-bold text-slate-900">
+            {invoice.branch_name || '—'}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 p-4">
+          <p className="text-xs text-slate-500">Invoice date</p>
+          <p className="mt-1 font-bold text-slate-900">
+            {formatDate(invoice.issued_at || invoice.created_at)}
+          </p>
+        </div>
+      </div>
+
+      {Array.isArray(services) && services.length > 0 && (
+        <div className="rounded-xl border border-slate-200 p-4">
+          <p className="mb-3 text-sm font-bold text-slate-900">
+            Services
+          </p>
+          <div className="space-y-2">
+            {services.map((service, index) => (
+              <div
+                key={service.id || index}
+                className="flex justify-between gap-3 text-sm"
+              >
+                <span className="text-slate-600">
+                  {service.service_name ||
+                    service.description ||
+                    service.name ||
+                    'Service'}
+                </span>
+                <span className="font-semibold text-slate-900">
+                  {formatMoney(
+                    service.line_total ??
+                    service.total_amount ??
+                    service.amount ??
+                    0
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl border border-slate-200 p-4">
+          <p className="text-sm text-slate-500">Invoice total</p>
+          <p className="mt-2 text-xl font-bold text-slate-900">
+            {formatMoney(invoice.total_amount)}
+          </p>
+        </div>
+
+        <div className="rounded-xl border-2 border-red-200 bg-red-50 p-4">
+          <p className="text-sm font-semibold text-red-700">
+            Outstanding balance
+          </p>
+          <p className="mt-2 text-2xl font-black text-red-700">
+            {formatMoney(getOutstandingBalance(invoice))}
+          </p>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function MakePaymentPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  const requestedInvoiceId =
+    location.state?.autoOpenInvoiceId ??
+    location.state?.invoiceId
+
+  const isAutomaticHandoff =
+    requestedInvoiceId !== undefined &&
+    requestedInvoiceId !== null
+
   const [invoices, setInvoices] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
+  const [selectedInvoice, setSelectedInvoice] = useState(null)
   const [paymentInvoice, setPaymentInvoice] = useState(null)
+  const [handoffResolved, setHandoffResolved] = useState(false)
 
   const loadInvoices = useCallback(async () => {
     try {
@@ -88,14 +234,53 @@ export default function MakePaymentPage() {
 
   const outstandingInvoices = useMemo(() => {
     return invoices.filter((invoice) => {
-      const status = String(invoice.status || '').toLowerCase()
-
       return (
         getOutstandingBalance(invoice) > 0 &&
-        !['draft', 'void', 'credit'].includes(status)
+        !isCreditInvoice(invoice) &&
+        !['draft', 'void'].includes(
+          String(invoice.status || '').toLowerCase()
+        )
       )
     })
   }, [invoices])
+
+  useEffect(() => {
+    if (!isAutomaticHandoff || loading) return
+
+    const invoice = invoices.find(
+      (item) => String(item.id) === String(requestedInvoiceId)
+    )
+
+    if (!invoice) {
+      if (invoices.length > 0) {
+        setError(
+          `Invoice #${requestedInvoiceId} was not found in the invoice records.`
+        )
+        setHandoffResolved(true)
+      }
+      return
+    }
+
+    if (isCreditInvoice(invoice)) {
+      setSelectedInvoice(null)
+      setError(
+        'This is a credit invoice. It must be settled through the credit account, not ordinary cash or M-PESA payment.'
+      )
+      setHandoffResolved(true)
+      return
+    }
+
+    if (getOutstandingBalance(invoice) <= 0) {
+      setSelectedInvoice(null)
+      setError('This invoice has no outstanding balance.')
+      setHandoffResolved(true)
+      return
+    }
+
+    setSelectedInvoice(invoice)
+    setHandoffResolved(true)
+    setError('')
+  }, [isAutomaticHandoff, requestedInvoiceId, loading, invoices])
 
   const filteredInvoices = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -108,7 +293,9 @@ export default function MakePaymentPage() {
         invoice.customer_name,
         invoice.customer_phone,
         invoice.branch_name,
-      ].some((value) => String(value || '').toLowerCase().includes(query))
+      ].some((value) =>
+        String(value || '').toLowerCase().includes(query)
+      )
     })
   }, [outstandingInvoices, search])
 
@@ -116,6 +303,126 @@ export default function MakePaymentPage() {
     (total, invoice) => total + getOutstandingBalance(invoice),
     0
   )
+
+  const handlePayLater = () => {
+    setSelectedInvoice(null)
+
+    // Clear the handoff state so the full-screen prompt does not reopen.
+    navigate(location.pathname, {
+      replace: true,
+      state: {},
+    })
+  }
+
+  const handlePaymentSuccess = async () => {
+    setPaymentInvoice(null)
+    setSelectedInvoice(null)
+    navigate(location.pathname, {
+      replace: true,
+      state: {},
+    })
+    await loadInvoices()
+  }
+
+  // Full-screen handoff: hide the normal invoice list completely.
+  if (isAutomaticHandoff && !handoffResolved) {
+    return (
+      <div className="fixed inset-0 z-[100] flex min-h-screen items-center justify-center bg-white p-6">
+        <div className="text-center">
+          <RefreshCw className="mx-auto animate-spin text-red-600" size={36} />
+          <p className="mt-4 font-semibold text-slate-700">
+            Loading the completed visit invoice...
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  if (isAutomaticHandoff && selectedInvoice) {
+    return (
+      <div className="fixed inset-0 z-[100] min-h-screen overflow-y-auto bg-slate-100">
+        <div className="min-h-screen">
+          <header className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-5 py-4 shadow-sm sm:px-8">
+            <div className="flex items-center gap-3">
+              <div className="rounded-xl bg-red-100 p-3 text-red-600">
+                <FileText size={24} />
+              </div>
+              <div>
+                <h1 className="text-lg font-black text-slate-900 sm:text-xl">
+                  Visit Completed
+                </h1>
+                <p className="text-xs text-slate-500">
+                  Review the generated invoice and choose how to proceed
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handlePayLater}
+              className="rounded-full p-2 text-slate-500 hover:bg-slate-100"
+              title="Pay later"
+            >
+              <X size={22} />
+            </button>
+          </header>
+
+          <main className="mx-auto max-w-4xl px-4 py-6 sm:px-8 sm:py-10">
+            <div className="mb-6 text-center">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-green-100 text-green-700">
+                <FileText size={30} />
+              </div>
+
+              <h2 className="mt-4 text-2xl font-black text-slate-900">
+                Invoice Ready
+              </h2>
+
+              <p className="mt-2 text-sm text-slate-500">
+                This is the invoice generated for the visit you just completed.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-8">
+              <InvoiceDetails invoice={selectedInvoice} />
+            </div>
+
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setPaymentInvoice(selectedInvoice)}
+                className="flex min-h-16 items-center justify-center gap-3 rounded-2xl bg-red-600 px-6 py-4 text-lg font-black text-white shadow-lg hover:bg-red-700"
+              >
+                <Wallet size={22} />
+                PAY NOW
+              </button>
+
+              <button
+                type="button"
+                onClick={handlePayLater}
+                className="flex min-h-16 items-center justify-center gap-3 rounded-2xl border-2 border-slate-300 bg-white px-6 py-4 text-lg font-bold text-slate-700 hover:bg-slate-50"
+              >
+                <Clock size={22} />
+                PAY LATER
+              </button>
+            </div>
+
+            <p className="mt-4 text-center text-xs text-slate-500">
+              Choosing Pay Later leaves this invoice outstanding. No cash or
+              M-PESA collection will be recorded.
+            </p>
+          </main>
+        </div>
+
+        {paymentInvoice && (
+          <MakePaymentModal
+            invoice={paymentInvoice}
+            onClose={() => setPaymentInvoice(null)}
+            onSuccess={handlePaymentSuccess}
+          />
+        )}
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6">
