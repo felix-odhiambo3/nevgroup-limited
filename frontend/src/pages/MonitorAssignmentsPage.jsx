@@ -32,6 +32,7 @@ import {
 } from '../api/visits'
 
 import { getBranchStaff } from '../api/staffOperations'
+import VisitServicesManager from './VisitServicesManager'
 
 // --------------------------------------------------
 // HELPERS
@@ -71,6 +72,18 @@ const formatDateTime = (value) => {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(date)
+}
+
+const getPreviousDate = (dateValue) => {
+  if (!dateValue) return ''
+
+  const date = new Date(`${dateValue}T00:00:00Z`)
+
+  if (Number.isNaN(date.getTime())) return ''
+
+  date.setUTCDate(date.getUTCDate() - 1)
+
+  return date.toISOString().slice(0, 10)
 }
 
 const formatKES = (value) => {
@@ -158,17 +171,21 @@ function SummaryCard({ label, value, icon: Icon, description, status }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm text-slate-500">{label}</p>
-          <p className={`mt-2 text-2xl font-bold ${
-            colorStyles[status]?.split(' ')[0] || 'text-slate-900'
-          }`}>
+          <p
+            className={`mt-2 text-2xl font-bold ${
+              colorStyles[status]?.split(' ')[0] || 'text-slate-900'
+            }`}
+          >
             {value}
           </p>
           <p className="mt-1 text-xs text-slate-500">{description}</p>
         </div>
 
-        <div className={`rounded-lg p-2.5 ${
-          colorStyles[status] || 'bg-blue-50 text-blue-700'
-        }`}>
+        <div
+          className={`rounded-lg p-2.5 ${
+            colorStyles[status] || 'bg-blue-50 text-blue-700'
+          }`}
+        >
           <Icon size={20} />
         </div>
       </div>
@@ -178,7 +195,6 @@ function SummaryCard({ label, value, icon: Icon, description, status }) {
 
 // --------------------------------------------------
 // COMPACT ASSIGNMENT TILE
-// Only vehicle registration and amount are displayed.
 // --------------------------------------------------
 
 function AssignmentTile({ assignment, onClick }) {
@@ -284,12 +300,15 @@ function EmployeeSelector({
 }
 
 // --------------------------------------------------
-// SUPERVISOR REASSIGNMENT PANEL
+// SUPERVISOR REASSIGNMENT AND VISIT SERVICE MANAGEMENT
 // --------------------------------------------------
 
 function ReassignPanel({
   assignment,
+  visitId,
+  currentUserId,
   staff,
+  onAssignmentsChanged,
   loadingStaff,
   saving,
   selectedStaffId,
@@ -299,88 +318,120 @@ function ReassignPanel({
   onCancel,
   onSubmit,
 }) {
-  return (
-    <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h4 className="font-semibold text-slate-900">
-            Reassign service
-          </h4>
+  // The reassignment form is deliberately closed by default.
+  const [showReassignForm, setShowReassignForm] = useState(false)
 
-          <p className="mt-1 text-sm text-slate-600">
-            Select a replacement employee for {assignment.service_name}.
-          </p>
-        </div>
+  return (
+    <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-3 sm:p-4">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setShowReassignForm((current) => !current)}
+          disabled={saving}
+          aria-expanded={showReassignForm}
+          className="flex min-h-11 flex-1 items-center justify-between gap-3 rounded-lg border border-blue-200 bg-white px-3 py-3 text-left hover:bg-blue-50 disabled:opacity-50"
+        >
+          <span>
+            <span className="block text-sm font-semibold text-slate-900">
+              Reassign service
+            </span>
+            <span className="mt-1 block text-xs text-slate-500">
+              Change the employee assigned to {assignment.service_name}.
+            </span>
+          </span>
+
+          <span className="shrink-0 text-sm font-semibold text-blue-700">
+            {showReassignForm ? 'Close −' : 'Open +'}
+          </span>
+        </button>
 
         <button
           type="button"
           onClick={onCancel}
           disabled={saving}
-          className="rounded-lg p-1 text-slate-500 hover:bg-white hover:text-slate-800"
-          aria-label="Close reassignment panel"
+          className="rounded-lg p-2 text-slate-500 hover:bg-white hover:text-slate-800 disabled:opacity-50"
+          aria-label="Close service management panel"
         >
           <X size={18} />
         </button>
       </div>
 
-      <div className="mt-4 space-y-3">
-        <EmployeeSelector
+      {showReassignForm && (
+        <div className="mt-3 rounded-lg border border-blue-200 bg-white p-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <EmployeeSelector
+              staff={staff}
+              assignment={assignment}
+              selectedStaffId={selectedStaffId}
+              onStaffChange={onStaffChange}
+              label="Replacement employee"
+              loading={loadingStaff}
+            />
+
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">
+                Reason for reassignment *
+              </label>
+
+              <textarea
+                rows={2}
+                value={reason}
+                onChange={(event) => onReasonChange(event.target.value)}
+                placeholder="Explain why this employee is being replaced."
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500"
+              />
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setShowReassignForm(false)
+                onCancel()
+              }}
+              disabled={saving}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="button"
+              onClick={onSubmit}
+              disabled={
+                saving ||
+                loadingStaff ||
+                !selectedStaffId ||
+                reason.trim().length < 3
+              }
+              className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving ? (
+                <>
+                  <Loader2 size={15} className="mr-2 animate-spin" />
+                  Reassigning...
+                </>
+              ) : (
+                <>
+                  <UserPlus size={15} className="mr-2" />
+                  Confirm reassignment
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / REMOVE SERVICES AND MANAGE THEIR EMPLOYEE ASSIGNMENTS */}
+
+      <div className="mt-3 border-t border-blue-200 pt-3">
+        <VisitServicesManager
+          visitId={visitId}
+          currentUserId={currentUserId}
           staff={staff}
-          assignment={assignment}
-          selectedStaffId={selectedStaffId}
-          onStaffChange={onStaffChange}
-          label="Replacement employee"
-          loading={loadingStaff}
+          onAssignmentsChanged={onAssignmentsChanged}
         />
-
-        <div>
-          <label className="mb-1 block text-sm font-medium text-slate-700">
-            Reason for reassignment *
-          </label>
-
-          <textarea
-            rows={2}
-            value={reason}
-            onChange={(event) => onReasonChange(event.target.value)}
-            placeholder="Explain why this employee is being replaced."
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500"
-          />
-        </div>
-
-        <div className="flex flex-wrap justify-end gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={saving}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            Cancel
-          </button>
-
-          <button
-            type="button"
-            onClick={onSubmit}
-            disabled={
-              saving ||
-              loadingStaff ||
-              !selectedStaffId ||
-              reason.trim().length < 3
-            }
-            className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {saving ? (
-              <>
-                <Loader2 size={15} className="mr-2 animate-spin" />
-                Reassigning...
-              </>
-            ) : (
-              <>
-                <UserPlus size={15} className="mr-2" />
-                Confirm reassignment
-              </>
-            )}
-          </button>
-        </div>
       </div>
     </div>
   )
@@ -556,7 +607,6 @@ function CorrectionPanel({
 
 // --------------------------------------------------
 // FULL ASSIGNMENT DETAILS
-// Displayed only inside the full-screen popup.
 // --------------------------------------------------
 
 function AssignmentDetails({
@@ -759,6 +809,10 @@ export default function MonitorAssignmentsPage() {
   const [assignments, setAssignments] = useState([])
   const [branchName, setBranchName] = useState('')
 
+  const [viewMode, setViewMode] = useState('CURRENT')
+  const [historyDate, setHistoryDate] = useState('')
+  const [serverWorkDate, setServerWorkDate] = useState('')
+
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -821,33 +875,116 @@ export default function MonitorAssignmentsPage() {
   // LOAD ASSIGNMENTS
   // --------------------------------------------------
 
-  const loadAssignments = useCallback(async (showRefresh = false) => {
-    if (showRefresh) {
-      setRefreshing(true)
-    } else {
-      setLoading(true)
-    }
+    // --------------------------------------------------
+  // LOAD ASSIGNMENTS FOR THE SELECTED OPERATIONAL DAY
+  // --------------------------------------------------
 
-    setError('')
+  const loadAssignments = useCallback(
+    async (
+      showRefresh = false,
+      mode = viewMode,
+      selectedDate = historyDate
+    ) => {
+      if (mode === 'HISTORY' && !selectedDate) return
 
-    try {
-      const result = await getSupervisorAssignments({
-        status: 'ALL',
-      })
+      if (showRefresh) {
+        setRefreshing(true)
+      } else {
+        setLoading(true)
+      }
 
-      setAssignments(result.assignments || [])
-      setBranchName(result.branch_name || '')
-    } catch (loadError) {
-      setError(getErrorMessage(loadError))
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
-  }, [])
+      setError('')
 
+      try {
+        const params = { status: 'ALL' }
+
+        // No work_date means the backend selects its current
+        // operational day (07:00 to 07:00, Africa/Nairobi).
+        if (mode === 'HISTORY') {
+          params.work_date = selectedDate
+        }
+
+        const result = await getSupervisorAssignments(params)
+
+        setAssignments(result.assignments || [])
+        setBranchName(result.branch_name || '')
+
+        if (result.work_date) {
+          setServerWorkDate(result.work_date)
+        }
+
+        setSelectedAssignmentId((currentId) => {
+          if (
+            currentId !== null &&
+            !(result.assignments || []).some(
+              (item) => Number(item.id) === Number(currentId)
+            )
+          ) {
+            return null
+          }
+
+          return currentId
+        })
+      } catch (loadError) {
+        setError(getErrorMessage(loadError))
+      } finally {
+        setLoading(false)
+        setRefreshing(false)
+      }
+    },
+    [viewMode, historyDate]
+  )
+
+  // Load whenever the selected operational view or date changes.
   useEffect(() => {
-    loadAssignments()
-  }, [loadAssignments])
+    if (viewMode === 'CURRENT') {
+      loadAssignments()
+    } else if (historyDate) {
+      loadAssignments()
+    }
+  }, [viewMode, historyDate, loadAssignments])
+
+  // When entering history, default to the previous operational day.
+  useEffect(() => {
+    if (
+      viewMode === 'HISTORY' &&
+      !historyDate &&
+      serverWorkDate
+    ) {
+      setHistoryDate(getPreviousDate(serverWorkDate))
+    }
+  }, [viewMode, historyDate, serverWorkDate])
+
+  // Check the server's operational date every 60 seconds.
+  // This only runs in Current Operations.
+  useEffect(() => {
+    if (viewMode !== 'CURRENT') return undefined
+
+    const refreshCurrentOperations = () => {
+      if (document.visibilityState === 'visible') {
+        loadAssignments(true, 'CURRENT', '')
+      }
+    }
+
+    const timer = window.setInterval(
+      refreshCurrentOperations,
+      60000
+    )
+
+    document.addEventListener(
+      'visibilitychange',
+      refreshCurrentOperations
+    )
+
+    return () => {
+      window.clearInterval(timer)
+
+      document.removeEventListener(
+        'visibilitychange',
+        refreshCurrentOperations
+      )
+    }
+  }, [viewMode, loadAssignments])
 
   // --------------------------------------------------
   // SUMMARY
@@ -1303,6 +1440,64 @@ export default function MonitorAssignmentsPage() {
         </button>
       </section>
 
+      {/* OPERATIONAL DAY SELECTOR */}
+
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewMode('CURRENT')}
+            className={`rounded-lg px-4 py-2.5 text-sm font-semibold ${
+              viewMode === 'CURRENT'
+                ? 'bg-blue-700 text-white'
+                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            Current Operations
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setViewMode('HISTORY')}
+            className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold ${
+              viewMode === 'HISTORY'
+                ? 'bg-blue-700 text-white'
+                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <History size={16} />
+            Previous Operations
+          </button>
+        </div>
+
+        {viewMode === 'CURRENT' ? (
+          <p className="mt-3 text-sm text-slate-600">
+            Showing assignments for the current operational day
+            {serverWorkDate ? ` (${serverWorkDate})` : ''}.
+            The operational day runs from 07:00 to 07:00 East Africa Time.
+          </p>
+        ) : (
+          <div className="mt-3 max-w-sm">
+            <label className="mb-1 block text-sm font-medium text-slate-700">
+              Select previous operational date
+            </label>
+
+            <input
+              type="date"
+              value={historyDate}
+              max={serverWorkDate ? getPreviousDate(serverWorkDate) : undefined}
+              onChange={(event) => setHistoryDate(event.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-blue-500"
+            />
+
+            <p className="mt-2 text-xs text-slate-500">
+              Historical assignments are retrieved by the visit's arrival
+              date. Previous records remain preserved.
+            </p>
+          </div>
+        )}
+      </section>
+
       {error && (
         <div className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <AlertCircle size={18} className="mt-0.5 shrink-0" />
@@ -1507,7 +1702,10 @@ export default function MonitorAssignmentsPage() {
               {reassignTarget?.id === selectedAssignment.id && (
                 <ReassignPanel
                   assignment={selectedAssignment}
+                  visitId={selectedAssignment.visit_id}
+                  currentUserId={user?.id}
                   staff={staff}
+                  onAssignmentsChanged={() => loadAssignments(true)}
                   loadingStaff={loadingStaff}
                   saving={busyAssignmentId === selectedAssignment.id}
                   selectedStaffId={newStaffId}
@@ -1557,7 +1755,7 @@ export default function MonitorAssignmentsPage() {
 
         <p>
           {isSupervisor
-            ? 'You can monitor and manage assignments you created within your assigned branch. Open a vehicle to reassign, complete or remove active unfinished assignments. Completed assignments cannot be changed by supervisors.'
+            ? 'You can monitor and manage assignments you created within your assigned branch. Open a vehicle to reassign employees, add services, manage service assignments, complete work or remove active unfinished assignments. Service removal is subject to the 20-minute limit and supervisor ownership rule.'
             : isAdmin
               ? 'You can monitor all assignments in your assigned branch. Open a vehicle to correct completed assignment employee records. Every correction is recorded in the audit history.'
               : 'You can monitor assignments across all branches. Open a vehicle to correct completed assignment employee records. Every correction is recorded in the audit history.'}
