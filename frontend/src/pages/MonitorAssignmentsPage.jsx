@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
   CheckCircle2,
@@ -691,6 +692,7 @@ function AssignmentCard({
 // --------------------------------------------------
 
 export default function MonitorAssignmentsPage() {
+  const navigate = useNavigate()
   const { user } = useAuth()
 
   const role = user?.is_superuser
@@ -945,8 +947,29 @@ export default function MonitorAssignmentsPage() {
     try {
       const result = await completeSupervisorAssignment(assignment.id)
 
-      setSuccess(result.detail || 'Assignment marked as completed.')
       await loadAssignments(true)
+
+      if (result.invoice_generated && result.invoice?.id) {
+        const invoiceStatus = String(
+          result.invoice.status || ''
+        ).toLowerCase()
+
+        if (invoiceStatus === 'credit') {
+          setSuccess(
+            `Visit completed. Invoice ${result.invoice.invoice_number} has been charged to the customer's credit account. No cash or M-PESA payment is required for this credit transaction.`
+          )
+        } else {
+          navigate('/make-payment', {
+            state: {
+              autoOpenInvoiceId: result.invoice.id,
+            },
+          })
+        }
+      } else {
+        setSuccess(
+          result.detail || 'Assignment marked as completed.'
+        )
+      }
     } catch (actionError) {
       setError(getErrorMessage(actionError))
     } finally {
