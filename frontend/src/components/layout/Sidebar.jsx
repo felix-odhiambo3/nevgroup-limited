@@ -152,21 +152,21 @@ export default function Sidebar({ isOpen = false, onClose }) {
   const { user } = useAuth()
   const role = getUserRole(user)
 
+  // Supervisors retain the Dashboard section.
+  // Check-in remains first in their Operations section.
   const roleNavigation =
     role === ROLES.SUPERVISOR
-      ? navigation
-          .filter((group) => group.title !== 'OVERVIEW')
-          .map((group) => ({
-            ...group,
-            items: [
-              ...group.items.filter(
-                (item) => item.path === '/check-in'
-              ),
-              ...group.items.filter(
-                (item) => item.path !== '/check-in'
-              ),
-            ],
-          }))
+      ? navigation.map((group) => ({
+          ...group,
+          items: [
+            ...group.items.filter(
+              (item) => item.path === '/check-in'
+            ),
+            ...group.items.filter(
+              (item) => item.path !== '/check-in'
+            ),
+          ],
+        }))
       : navigation
 
   const visibleGroups = roleNavigation
