@@ -1,4 +1,4 @@
-﻿
+
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
@@ -256,6 +256,10 @@ export default function CheckInPage() {
   const [selectedVehicle, setSelectedVehicle] = useState(null)
   const [newVehicle, setNewVehicle] = useState(emptyVehicle)
   const [selectedCustomerId, setSelectedCustomerId] = useState('')
+  const [addCustomerDetails, setAddCustomerDetails] = useState(false)
+  const [customerFullName, setCustomerFullName] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
+  const [customerEmail, setCustomerEmail] = useState('')
 
   // ------------------------------------------------
   // BRANCH STATE
@@ -327,6 +331,10 @@ export default function CheckInPage() {
             ...(draft.newVehicle || {}),
           })
           setSelectedCustomerId(draft.selectedCustomerId || '')
+          setAddCustomerDetails(Boolean(draft.addCustomerDetails))
+          setCustomerFullName(draft.customerFullName || '')
+          setCustomerPhone(draft.customerPhone || '')
+          setCustomerEmail(draft.customerEmail || '')
 
           setRegistrationBranchId(
             draft.registrationBranchId || ''
@@ -393,6 +401,10 @@ export default function CheckInPage() {
       selectedVehicle,
       newVehicle,
       selectedCustomerId,
+      addCustomerDetails,
+      customerFullName,
+      customerPhone,
+      customerEmail,
 
       registrationBranchId,
       servicingBranchId,
@@ -431,6 +443,10 @@ export default function CheckInPage() {
     selectedVehicle,
     newVehicle,
     selectedCustomerId,
+    addCustomerDetails,
+    customerFullName,
+    customerPhone,
+    customerEmail,
     registrationBranchId,
     servicingBranchId,
     plasticMatCount,
@@ -962,6 +978,10 @@ export default function CheckInPage() {
     setSearch(registration)
     setSelectedVehicle(null)
     setVehicles([])
+    setAddCustomerDetails(false)
+    setCustomerFullName('')
+    setCustomerPhone('')
+    setCustomerEmail('')
     setError('')
     setSuccess('')
 
@@ -980,6 +1000,10 @@ export default function CheckInPage() {
     }
 
     setSelectedVehicle(vehicle)
+    setAddCustomerDetails(false)
+    setCustomerFullName('')
+    setCustomerPhone('')
+    setCustomerEmail('')
     setSearch(normalizeRegistration(vehicle.registration_number))
     setVehicles([])
     setError('')
@@ -991,6 +1015,10 @@ export default function CheckInPage() {
     setSearch('')
     setVehicles([])
     setNewVehicle(emptyVehicle)
+    setAddCustomerDetails(false)
+    setCustomerFullName('')
+    setCustomerPhone('')
+    setCustomerEmail('')
     setError('')
     setSuccess('')
   }
@@ -1408,6 +1436,25 @@ export default function CheckInPage() {
       }
     }
 
+    const canAddCustomerAtCheckIn = ['SUPERVISOR', 'DETAILER'].includes(role)
+
+    if (addCustomerDetails && !canAddCustomerAtCheckIn) {
+      setError('Your account cannot add customer details during check-in.')
+      return
+    }
+
+    if (addCustomerDetails) {
+      if (!customerFullName.trim()) {
+        setError('Enter the customer name.')
+        return
+      }
+
+      if (!customerPhone.trim()) {
+        setError('Enter the customer phone number.')
+        return
+      }
+    }
+
     // Build submission payload.
     const payload = {
       plastic_mat_count: plasticCount,
@@ -1447,7 +1494,7 @@ export default function CheckInPage() {
         ),
         make_model: newVehicle.make_model.trim(),
         category: Number(newVehicle.category),
-        customer: selectedCustomerId
+        customer: !addCustomerDetails && selectedCustomerId
           ? Number(selectedCustomerId)
           : null,
         no_plastic_mat: normalizeVehicleInstruction(
@@ -1464,6 +1511,14 @@ export default function CheckInPage() {
           ? registrationBranchId
           : ownBranchId
       )
+    }
+
+    if (addCustomerDetails) {
+      payload.customer_details = {
+        full_name: customerFullName.trim(),
+        phone_number: customerPhone.trim(),
+        email: customerEmail.trim(),
+      }
     }
 
     payload.branch_id = Number(
@@ -1521,6 +1576,10 @@ export default function CheckInPage() {
       setSearch('')
       setNewVehicle(emptyVehicle)
       setSelectedCustomerId('')
+      setAddCustomerDetails(false)
+      setCustomerFullName('')
+      setCustomerPhone('')
+      setCustomerEmail('')
 
       setPlasticMatCount('0')
       setWoolenMatCount('0')
@@ -1776,10 +1835,14 @@ export default function CheckInPage() {
                         : ''}
                     </p>
 
-                    {selectedVehicle.customer_name && (
-                      <p className="mt-1 text-xs text-slate-500">
-                        Customer: {selectedVehicle.customer_name}
-                      </p>
+                    {selectedVehicle.customer_name ? (
+                      <div className="mt-2 rounded-md border border-green-200 bg-white/70 p-2">
+                        <p className="text-xs font-semibold text-green-800">Linked customer</p>
+                        <p className="mt-0.5 text-sm text-slate-800">{selectedVehicle.customer_name}</p>
+                        <p className="text-xs text-slate-600">{selectedVehicle.customer_phone || 'Phone number not recorded'}</p>
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs text-slate-500">No customer is linked to this vehicle.</p>
                     )}
                   </div>
                 </div>
@@ -1894,7 +1957,7 @@ export default function CheckInPage() {
                     )}
                   </Field>
 
-                  {showOptionalVehicleFields && canViewCustomers(role) && (
+                  {showOptionalVehicleFields && canViewCustomers(role) && !['SUPERVISOR', 'DETAILER'].includes(role) && (
                     <Field label="Customer (optional)">
                       <select
                         value={selectedCustomerId}
@@ -2069,6 +2132,66 @@ export default function CheckInPage() {
                 )}
               </div>
             )}
+
+            {['SUPERVISOR', 'DETAILER'].includes(role) &&
+              !(selectedVehicle && selectedVehicle.customer_name) &&
+              (selectedVehicle || showRegistrationForm) && (
+                <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">Customer details (optional)</h3>
+                      <p className="mt-0.5 text-xs text-slate-500">Add a customer to this vehicle using their phone number. Existing customers will be reused automatically.</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAddCustomerDetails((current) => !current)}
+                      aria-expanded={addCustomerDetails}
+                      className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100"
+                    >
+                      {addCustomerDetails ? 'Remove customer details' : 'Add customer'}
+                    </button>
+                  </div>
+
+                  {addCustomerDetails && (
+                    <div className="mt-3 grid grid-cols-1 gap-3 border-t border-slate-100 pt-3 sm:grid-cols-2">
+                      <Field label="Customer name" required>
+                        <input
+                          required
+                          maxLength={150}
+                          value={customerFullName}
+                          onChange={(event) => setCustomerFullName(event.target.value)}
+                          placeholder="Enter customer full name"
+                          className={inputClass}
+                        />
+                      </Field>
+                      <Field label="Phone number" required hint="Kenyan numbers are saved in +254 format.">
+                        <input
+                          required
+                          type="tel"
+                          maxLength={20}
+                          value={customerPhone}
+                          onChange={(event) => setCustomerPhone(event.target.value)}
+                          placeholder="0712345678 or +254712345678"
+                          className={inputClass}
+                        />
+                      </Field>
+                      <div className="sm:col-span-2">
+                        <Field label="Email address (optional)">
+                          <input
+                            type="email"
+                            maxLength={254}
+                            value={customerEmail}
+                            onChange={(event) => setCustomerEmail(event.target.value)}
+                            placeholder="customer@example.com"
+                            className={inputClass}
+                          />
+                        </Field>
+                      </div>
+                      <p className="text-xs text-slate-500 sm:col-span-2">If this phone number already belongs to a customer, their existing profile will be used without changing their saved name or email.</p>
+                    </div>
+                  )}
+                </div>
+              )}
 
             {!selectedVehicle &&
               !searching &&

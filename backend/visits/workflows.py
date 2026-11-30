@@ -13,7 +13,7 @@ from services.models import (
     BranchServiceCategoryPrice,
 )
 from staff.models import StaffProfile
-from vehicles.models import Vehicle, CreditAccount
+from vehicles.models import Customer, Vehicle, CreditAccount
 from vehicles.serializers import VehicleSerializer
 
 from .models import Visit, ServiceAssignment
@@ -86,6 +86,39 @@ class WorkflowServiceItemSerializer(serializers.Serializer):
         return attrs
 
 
+class WorkflowCustomerDetailsSerializer(serializers.Serializer):
+    full_name = serializers.CharField(max_length=150)
+    phone_number = serializers.CharField(max_length=20)
+    email = serializers.EmailField(
+        required=False,
+        allow_blank=True,
+        default='',
+    )
+
+    def validate_full_name(self, value):
+        value = ' '.join(value.strip().split())
+
+        if not value:
+            raise serializers.ValidationError(
+                'Customer name is required.'
+            )
+
+        return value
+
+    def validate_phone_number(self, value):
+        value = value.strip()
+
+        if not value:
+            raise serializers.ValidationError(
+                'Customer phone number is required.'
+            )
+
+        return value
+
+    def validate_email(self, value):
+        return value.strip()
+
+
 class VehicleIntakeWorkflowSerializer(serializers.Serializer):
     vehicle_id = serializers.IntegerField(
         min_value=1,
@@ -93,6 +126,10 @@ class VehicleIntakeWorkflowSerializer(serializers.Serializer):
     )
 
     vehicle = serializers.DictField(required=False)
+
+    customer_details = WorkflowCustomerDetailsSerializer(
+        required=False,
+    )
 
     branch_id = serializers.IntegerField(
         min_value=1,
@@ -689,6 +726,32 @@ class VehicleIntakeWorkflowView(APIView):
         input_serializer.is_valid(raise_exception=True)
         data = input_serializer.validated_data
 
+        customer = None
+        customer_created = False
+        customer_details = data.get('customer_details')
+
+        if customer_details is not None:
+            if role not in {'SUPERVISOR', 'DETAILER'}:
+                raise PermissionDenied(
+                    'Your account cannot add customer details during check-in.'
+                )
+
+            customer, customer_created = Customer.objects.get_or_create(
+                phone_number=customer_details['phone_number'],
+                defaults={
+                    'full_name': customer_details['full_name'],
+                    'email': customer_details.get('email', ''),
+                },
+            )
+
+            if not customer.is_active:
+                raise ValidationError({
+                    'customer_details': (
+                        'This customer profile is inactive. '
+                        'Ask an administrator to reactivate it.'
+                    )
+                })
+
         payment_mode = data.get(
             'payment_mode',
             Visit.PaymentMode.IMMEDIATE,
@@ -716,9 +779,45 @@ class VehicleIntakeWorkflowView(APIView):
             )
         )
 
+        # Attach the resolved customer to the vehicle.
+        if customer is not None:
+            if is_new_vehicle:
+                submitted_customer = (
+                    vehicle_serializer.validated_data.get('customer')
+                )
+
+                if (
+                    submitted_customer is not None
+                    and submitted_customer.pk != customer.pk
+                ):
+                    raise ValidationError({
+                        'customer_details': (
+                            'The vehicle and customer details refer to '
+                            'different customers.'
+                        )
+                    })
+
+                vehicle = vehicle_serializer.save(customer=customer)
+
+            else:
+                if (
+                    vehicle.customer_id is not None
+                    and vehicle.customer_id != customer.pk
+                ):
+                    raise ValidationError({
+                        'customer_details': (
+                            'This vehicle is already linked to a different '
+                            'customer. Its existing customer link was not changed.'
+                        )
+                    })
+
+                if vehicle.customer_id is None:
+                    vehicle.customer = customer
+                    vehicle.save(update_fields=['customer'])
+
         # Saving the new vehicle inside this atomic transaction is safe:
         # any later validation failure rolls the vehicle creation back.
-        if is_new_vehicle:
+        if is_new_vehicle and customer is None:
             vehicle = vehicle_serializer.save()
 
         if payment_mode == Visit.PaymentMode.CREDIT:
@@ -803,6 +902,8 @@ class VehicleIntakeWorkflowView(APIView):
                 ),
                 'vehicle_created': is_new_vehicle,
                 'vehicle_id': vehicle.pk,
+                'customer_id': vehicle.customer_id,
+                'customer_created': customer_created,
                 'visit': VisitSerializer(
                     visit,
                     context={'request': request},
