@@ -17,6 +17,7 @@ import {
   Building2,
   ShieldCheck,
   Eye,
+  Maximize2,
 } from 'lucide-react'
 
 import { useAuth } from '../features/auth/AuthContext'
@@ -106,9 +107,15 @@ const getAssignmentStatus = (assignment) => {
 }
 
 const statusStyles = {
-  ACTIVE: 'bg-blue-100 text-blue-800',
-  COMPLETED: 'bg-green-100 text-green-800',
-  REMOVED: 'bg-slate-200 text-slate-700',
+  ACTIVE: 'bg-yellow-100 text-yellow-900 border-yellow-300',
+  COMPLETED: 'bg-green-100 text-green-900 border-green-300',
+  REMOVED: 'bg-red-100 text-red-900 border-red-300',
+}
+
+const statusTextStyles = {
+  ACTIVE: 'text-yellow-800',
+  COMPLETED: 'text-green-800',
+  REMOVED: 'text-red-800',
 }
 
 const roleLabels = {
@@ -123,15 +130,15 @@ const roleLabels = {
 
 function StatusBadge({ status }) {
   const labels = {
-    ACTIVE: 'In progress',
+    ACTIVE: 'Active',
     COMPLETED: 'Completed',
     REMOVED: 'Removed',
   }
 
   return (
     <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
-        statusStyles[status] || 'bg-slate-100 text-slate-700'
+      className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-bold ${
+        statusStyles[status] || 'border-slate-200 bg-slate-100 text-slate-700'
       }`}
     >
       {labels[status] || status}
@@ -139,21 +146,68 @@ function StatusBadge({ status }) {
   )
 }
 
-function SummaryCard({ label, value, icon: Icon, description }) {
+function SummaryCard({ label, value, icon: Icon, description, status }) {
+  const colorStyles = {
+    ACTIVE: 'text-yellow-800 bg-yellow-100',
+    COMPLETED: 'text-green-800 bg-green-100',
+    REMOVED: 'text-red-800 bg-red-100',
+  }
+
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm text-slate-500">{label}</p>
-          <p className="mt-2 text-2xl font-bold text-slate-900">{value}</p>
+          <p className={`mt-2 text-2xl font-bold ${
+            colorStyles[status]?.split(' ')[0] || 'text-slate-900'
+          }`}>
+            {value}
+          </p>
           <p className="mt-1 text-xs text-slate-500">{description}</p>
         </div>
 
-        <div className="rounded-lg bg-blue-50 p-2.5 text-blue-700">
+        <div className={`rounded-lg p-2.5 ${
+          colorStyles[status] || 'bg-blue-50 text-blue-700'
+        }`}>
           <Icon size={20} />
         </div>
       </div>
     </div>
+  )
+}
+
+// --------------------------------------------------
+// COMPACT ASSIGNMENT TILE
+// Only vehicle registration and amount are displayed.
+// --------------------------------------------------
+
+function AssignmentTile({ assignment, onClick }) {
+  const status = getAssignmentStatus(assignment)
+  const textStyle = statusTextStyles[status] || 'text-slate-900'
+
+  const tileStyles = {
+    ACTIVE: 'border-yellow-300 bg-yellow-50 hover:bg-yellow-100',
+    COMPLETED: 'border-green-300 bg-green-50 hover:bg-green-100',
+    REMOVED: 'border-red-300 bg-red-50 hover:bg-red-100',
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex min-h-[88px] min-w-0 flex-col justify-center rounded-xl border-2 p-3 text-left shadow-sm transition hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+        tileStyles[status] || 'border-slate-200 bg-white'
+      }`}
+      aria-label={`Open ${assignment.vehicle_registration || 'vehicle'} assignment details`}
+    >
+      <span className={`truncate text-base font-extrabold ${textStyle}`}>
+        {assignment.vehicle_registration || 'Vehicle not recorded'}
+      </span>
+
+      <span className={`mt-2 truncate text-sm font-bold ${textStyle}`}>
+        {formatKES(assignment.service_price)}
+      </span>
+    </button>
   )
 }
 
@@ -501,10 +555,11 @@ function CorrectionPanel({
 }
 
 // --------------------------------------------------
-// ASSIGNMENT CARD
+// FULL ASSIGNMENT DETAILS
+// Displayed only inside the full-screen popup.
 // --------------------------------------------------
 
-function AssignmentCard({
+function AssignmentDetails({
   assignment,
   role,
   onComplete,
@@ -516,14 +571,13 @@ function AssignmentCard({
 }) {
   const currentStatus = getAssignmentStatus(assignment)
 
-  const isSupervisor = role === 'SUPERVISOR'
-  const canManage = isSupervisor && currentStatus === 'ACTIVE'
+  const canManage = role === 'SUPERVISOR' && currentStatus === 'ACTIVE'
   const canCorrect =
     (role === 'ADMIN' || role === 'OWNER') &&
     currentStatus === 'COMPLETED'
 
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
           <div className="rounded-lg bg-blue-50 p-2.5 text-blue-700">
@@ -532,14 +586,14 @@ function AssignmentCard({
 
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-semibold text-slate-900">
+              <h3 className="text-lg font-bold text-slate-900">
                 {assignment.service_name}
               </h3>
 
               <StatusBadge status={currentStatus} />
             </div>
 
-            <p className="mt-1 text-sm text-slate-600">
+            <p className="mt-1 text-sm font-semibold text-slate-700">
               {assignment.vehicle_registration || 'Vehicle not recorded'}
               {assignment.vehicle_make_model
                 ? ` · ${assignment.vehicle_make_model}`
@@ -548,9 +602,7 @@ function AssignmentCard({
 
             <p className="mt-1 text-xs text-slate-500">
               Visit #{assignment.visit_id}
-              {assignment.service_code
-                ? ` · ${assignment.service_code}`
-                : ''}
+              {assignment.service_code ? ` · ${assignment.service_code}` : ''}
               {assignment.service_category
                 ? ` · ${
                     assignment.service_category === 'CAR_WASH'
@@ -570,17 +622,17 @@ function AssignmentCard({
         </div>
 
         <div className="text-right">
-          <p className="text-sm font-semibold text-slate-900">
+          <p className="text-lg font-bold text-slate-900">
             {formatKES(assignment.service_price)}
           </p>
           <p className="text-xs text-slate-500">Catalogue price</p>
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
+      <div className="mt-5 grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2">
         <div>
           <p className="text-xs text-slate-500">Assigned employee</p>
-          <p className="mt-1 font-medium text-slate-900">
+          <p className="mt-1 font-semibold text-slate-900">
             {assignment.staff_name || 'Employee not recorded'}
           </p>
           <p className="text-xs text-slate-500">
@@ -601,7 +653,7 @@ function AssignmentCard({
         {assignment.completed_at && (
           <div>
             <p className="text-xs text-slate-500">Completed</p>
-            <p className="mt-1 text-sm text-green-800">
+            <p className="mt-1 text-sm font-semibold text-green-800">
               {formatDateTime(assignment.completed_at)}
             </p>
             <p className="text-xs text-slate-500">
@@ -627,7 +679,7 @@ function AssignmentCard({
       </div>
 
       {canManage && (
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
           <button
             type="button"
             onClick={() => onComplete(assignment)}
@@ -661,7 +713,7 @@ function AssignmentCard({
       )}
 
       {canCorrect && (
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
           <button
             type="button"
             onClick={() => onOpenCorrection(assignment)}
@@ -716,6 +768,8 @@ export default function MonitorAssignmentsPage() {
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [search, setSearch] = useState('')
 
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState(null)
+
   const [staff, setStaff] = useState([])
   const [loadingStaff, setLoadingStaff] = useState(false)
 
@@ -732,6 +786,36 @@ export default function MonitorAssignmentsPage() {
   const [loadingHistory, setLoadingHistory] = useState(false)
 
   const [busyAssignmentId, setBusyAssignmentId] = useState(null)
+
+  const selectedAssignment = assignments.find(
+    (item) => Number(item.id) === Number(selectedAssignmentId)
+  )
+
+  // Close the full-screen view with Escape and prevent background scrolling.
+  useEffect(() => {
+    if (!selectedAssignmentId) return undefined
+
+    const previousOverflow = document.body.style.overflow
+
+    document.body.style.overflow = 'hidden'
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        if (busyAssignmentId === null) {
+          setSelectedAssignmentId(null)
+          setReassignTarget(null)
+          setCorrectionTarget(null)
+        }
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [selectedAssignmentId, busyAssignmentId])
 
   // --------------------------------------------------
   // LOAD ASSIGNMENTS
@@ -959,6 +1043,8 @@ export default function MonitorAssignmentsPage() {
             `Visit completed. Invoice ${result.invoice.invoice_number} has been charged to the customer's credit account. No cash or M-PESA payment is required for this credit transaction.`
           )
         } else {
+          setSelectedAssignmentId(null)
+
           navigate('/make-payment', {
             state: {
               autoOpenInvoiceId: result.invoice.id,
@@ -1137,6 +1223,20 @@ export default function MonitorAssignmentsPage() {
   }
 
   // --------------------------------------------------
+  // CLOSE DETAIL VIEW
+  // --------------------------------------------------
+
+  const closeDetails = () => {
+    if (busyAssignmentId !== null) return
+
+    setSelectedAssignmentId(null)
+    setReassignTarget(null)
+    setCorrectionTarget(null)
+    setStaff([])
+    setCorrectionHistory([])
+  }
+
+  // --------------------------------------------------
   // ROLE-SPECIFIC PAGE CONTENT
   // --------------------------------------------------
 
@@ -1165,7 +1265,7 @@ export default function MonitorAssignmentsPage() {
   // --------------------------------------------------
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
+    <div className="mx-auto max-w-7xl space-y-5">
       <section className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
@@ -1237,9 +1337,9 @@ export default function MonitorAssignmentsPage() {
 
       {/* ASSIGNMENT SUMMARY */}
 
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
         <SummaryCard
-          label="Total assignments"
+          label="Total"
           value={summary.total}
           icon={ClipboardList}
           description={totalDescription}
@@ -1250,6 +1350,7 @@ export default function MonitorAssignmentsPage() {
           value={summary.active}
           icon={Clock3}
           description="Awaiting completion"
+          status="ACTIVE"
         />
 
         <SummaryCard
@@ -1257,21 +1358,23 @@ export default function MonitorAssignmentsPage() {
           value={summary.completed}
           icon={CheckCircle2}
           description="Completion confirmed"
+          status="COMPLETED"
         />
 
         <SummaryCard
           label="Removed"
           value={summary.removed}
           icon={History}
-          description="Preserved in assignment history"
+          description="Preserved in history"
+          status="REMOVED"
         />
       </section>
 
       {/* SEARCH AND FILTER */}
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div className="flex-1">
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:p-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_220px]">
+          <div>
             <label className="mb-1 block text-sm font-medium text-slate-700">
               Search assignments
             </label>
@@ -1285,13 +1388,13 @@ export default function MonitorAssignmentsPage() {
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Vehicle, employee, service, branch or visit number"
+                placeholder="Vehicle, employee, service or visit"
                 className="w-full rounded-lg border border-slate-300 py-2.5 pl-10 pr-3 text-sm outline-none focus:border-blue-500"
               />
             </div>
           </div>
 
-          <div className="w-full lg:w-56">
+          <div>
             <label className="mb-1 block text-sm font-medium text-slate-700">
               Assignment status
             </label>
@@ -1309,12 +1412,13 @@ export default function MonitorAssignmentsPage() {
           </div>
         </div>
 
-        <p className="mt-3 text-xs text-slate-500">
+        <p className="mt-2 text-xs text-slate-500">
           Showing {filteredCount} of {assignments.length} assignments.
+          Select a vehicle to view its full details.
         </p>
       </section>
 
-      {/* ASSIGNMENT LIST */}
+      {/* COMPACT RESPONSIVE ASSIGNMENT GRID */}
 
       {loading ? (
         <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-16 text-slate-600">
@@ -1323,10 +1427,7 @@ export default function MonitorAssignmentsPage() {
         </div>
       ) : filteredAssignments.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-12 text-center">
-          <ClipboardList
-            size={34}
-            className="mx-auto text-slate-400"
-          />
+          <ClipboardList size={34} className="mx-auto text-slate-400" />
 
           <h3 className="mt-3 font-semibold text-slate-800">
             No assignments found
@@ -1339,26 +1440,76 @@ export default function MonitorAssignmentsPage() {
           </p>
         </div>
       ) : (
-        <section className="space-y-4">
+        <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
           {filteredAssignments.map((assignment) => (
-            <div key={assignment.id}>
-              <AssignmentCard
-                assignment={assignment}
+            <AssignmentTile
+              key={assignment.id}
+              assignment={assignment}
+              onClick={() => {
+                setSelectedAssignmentId(assignment.id)
+                setReassignTarget(null)
+                setCorrectionTarget(null)
+              }}
+            />
+          ))}
+        </section>
+      )}
+
+      {/* FULL-SCREEN ASSIGNMENT DETAILS */}
+
+      {selectedAssignment && (
+        <div
+          className="fixed inset-0 z-[100] flex flex-col bg-slate-100"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Assignment details"
+        >
+          <header className="sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="rounded-lg bg-blue-50 p-2 text-blue-700">
+                <Maximize2 size={19} />
+              </div>
+
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-bold text-slate-900 sm:text-lg">
+                  {selectedAssignment.vehicle_registration || 'Vehicle details'}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Assignment #{selectedAssignment.id}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={closeDetails}
+              disabled={busyAssignmentId !== null}
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <X size={18} />
+              <span className="hidden sm:inline">Close</span>
+            </button>
+          </header>
+
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-6">
+            <div className="mx-auto max-w-4xl space-y-4 pb-8">
+              <AssignmentDetails
+                assignment={selectedAssignment}
                 role={role}
                 onComplete={handleComplete}
                 onRemove={handleRemove}
                 onOpenReassign={handleOpenReassign}
                 onOpenCorrection={handleOpenCorrection}
                 onViewCorrectionHistory={handleViewCorrectionHistory}
-                actionBusy={busyAssignmentId === assignment.id}
+                actionBusy={busyAssignmentId === selectedAssignment.id}
               />
 
-              {reassignTarget?.id === assignment.id && (
+              {reassignTarget?.id === selectedAssignment.id && (
                 <ReassignPanel
-                  assignment={assignment}
+                  assignment={selectedAssignment}
                   staff={staff}
                   loadingStaff={loadingStaff}
-                  saving={busyAssignmentId === assignment.id}
+                  saving={busyAssignmentId === selectedAssignment.id}
                   selectedStaffId={newStaffId}
                   reason={reassignReason}
                   onStaffChange={setNewStaffId}
@@ -1369,14 +1520,14 @@ export default function MonitorAssignmentsPage() {
               )}
 
               {canCorrect &&
-                correctionTarget?.id === assignment.id && (
+                correctionTarget?.id === selectedAssignment.id && (
                   <CorrectionPanel
-                    assignment={assignment}
+                    assignment={selectedAssignment}
                     staff={staff}
                     loadingStaff={loadingStaff}
                     loadingHistory={loadingHistory}
                     history={correctionHistory}
-                    saving={busyAssignmentId === assignment.id}
+                    saving={busyAssignmentId === selectedAssignment.id}
                     selectedStaffId={correctionStaffId}
                     reason={correctionReason}
                     onStaffChange={setCorrectionStaffId}
@@ -1385,9 +1536,18 @@ export default function MonitorAssignmentsPage() {
                     onSubmit={handleCorrectAssignment}
                   />
                 )}
+
+              <button
+                type="button"
+                onClick={closeDetails}
+                disabled={busyAssignmentId !== null}
+                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Close assignment details
+              </button>
             </div>
-          ))}
-        </section>
+          </div>
+        </div>
       )}
 
       {/* PAGE INFORMATION */}
@@ -1397,10 +1557,10 @@ export default function MonitorAssignmentsPage() {
 
         <p>
           {isSupervisor
-            ? 'You can monitor and manage assignments you created within your assigned branch. You can reassign, complete or remove active unfinished assignments. Completed assignments cannot be changed by supervisors.'
+            ? 'You can monitor and manage assignments you created within your assigned branch. Open a vehicle to reassign, complete or remove active unfinished assignments. Completed assignments cannot be changed by supervisors.'
             : isAdmin
-              ? 'You can monitor all assignments in your assigned branch. You can correct completed assignment employee records. Every correction is recorded in the audit history.'
-              : 'You can monitor assignments across all branches. You can correct completed assignment employee records. Every correction is recorded in the audit history.'}
+              ? 'You can monitor all assignments in your assigned branch. Open a vehicle to correct completed assignment employee records. Every correction is recorded in the audit history.'
+              : 'You can monitor assignments across all branches. Open a vehicle to correct completed assignment employee records. Every correction is recorded in the audit history.'}
         </p>
       </div>
     </div>
