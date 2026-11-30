@@ -1,4 +1,8 @@
 
+from datetime import time, timedelta
+
+from attendance.services import AttendanceError, get_active_shift_assignment
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 
 from payments.workflows import complete_visit_and_generate_invoice
@@ -581,9 +585,23 @@ class ServiceAssignmentListCreateView(generics.ListCreateAPIView):
                 "This staff member is already assigned to this service."
             )
 
+        local_arrival = timezone.localtime(visit.arrival_time)
+        operational_date = local_arrival.date()
+        if local_arrival.time() < time(7, 0):
+            operational_date -= timedelta(days=1)
+
+        try:
+            shift_assignment = get_active_shift_assignment(
+                staff,
+                operational_date,
+            )
+        except AttendanceError as exc:
+            raise ValidationError(str(exc))
+
         serializer.save(
             visit_service=visit_service,
             assigned_by=user,
+            shift=shift_assignment.shift,
         )
 
 

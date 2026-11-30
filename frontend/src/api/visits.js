@@ -47,10 +47,32 @@ export const getVisitServices = async (visitId) => {
   return unwrapList(response.data)
 }
 
-export const addVisitService = async (visitId, serviceId) => {
+// Accepts either a service ID or a payload containing
+// service and optional supervisor-entered pricing details.
+export const addVisitService = async (visitId, serviceData) => {
+  const payload = (
+    serviceData !== null
+    && typeof serviceData === 'object'
+  )
+    ? serviceData
+    : { service: serviceData }
+
   const response = await api.post(
     `visits/${visitId}/services/`,
-    { service: serviceId }
+    payload
+  )
+
+  return response.data
+}
+
+export const removeVisitService = async (
+  visitId,
+  visitServiceId,
+  reason
+) => {
+  const response = await api.post(
+    `visits/${visitId}/services/${visitServiceId}/remove/`,
+    { reason }
   )
 
   return response.data
@@ -74,11 +96,15 @@ export const getServiceAssignments = async (
 export const assignStaff = async (
   visitId,
   visitServiceId,
-  staffId
+  staffId,
+  shift
 ) => {
   const response = await api.post(
     `visits/${visitId}/services/${visitServiceId}/assignments/`,
-    { staff: staffId }
+    {
+      staff: staffId,
+      shift,
+    }
   )
 
   return response.data
@@ -196,5 +222,6 @@ export const completeVisit = async (visitId, completionData = {}) => {
     `visits/${visitId}/complete/`,
     completionData
   )
+
   return response.data
 }

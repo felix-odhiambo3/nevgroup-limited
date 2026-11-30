@@ -511,7 +511,7 @@ class ServiceAssignmentSerializer(serializers.ModelSerializer):
 
     shift = serializers.ChoiceField(
         choices=ServiceAssignment.Shift.choices,
-        required=True
+        read_only=True
     )
 
     shift_display = serializers.SerializerMethodField()

@@ -104,11 +104,17 @@ def get_accessible_branches(request, access):
 
 class BranchWideMonitorAssignmentsView(APIView):
     """
-    Read-only branch-wide assignment monitoring.
+    Branch-wide assignment monitoring for one operational date.
 
-    Supervisors see every assignment in their branch.
-    Admins see every assignment in their branch.
-    Owners and superusers see all branches.
+    The default operational date runs from 07:00 to 07:00
+    the following day.
+
+    Supervisors see assignments in their branch.
+    Admins see assignments in their branch.
+    Owners and superusers see all accessible branches.
+
+    Historical assignments remain preserved and can be retrieved
+    by supplying work_date=YYYY-MM-DD.
 
     This endpoint does not grant additional modification permissions.
     """
@@ -117,6 +123,9 @@ class BranchWideMonitorAssignmentsView(APIView):
 
     def get(self, request):
         access = get_monitoring_access(request.user)
+
+        work_date = get_report_date(request)
+        start, end = get_operational_window(work_date)
 
         branch_ids = list(
             get_accessible_branches(request, access)
@@ -138,7 +147,9 @@ class BranchWideMonitorAssignmentsView(APIView):
                 "visit_service__service",
             )
             .filter(
-                visit_service__visit__branch_id__in=branch_ids
+                visit_service__visit__branch_id__in=branch_ids,
+                visit_service__visit__arrival_time__gte=start,
+                visit_service__visit__arrival_time__lt=end,
             )
         )
 
@@ -192,6 +203,9 @@ class BranchWideMonitorAssignmentsView(APIView):
             "role": access["role"],
             "branch_id": access["branch_id"],
             "branch_name": access["branch_name"],
+            "work_date": work_date.isoformat(),
+            "operational_start": start,
+            "operational_end": end,
             "status_filter": assignment_filter,
             "shift_filter": shift_filter,
             "count": queryset.count(),
