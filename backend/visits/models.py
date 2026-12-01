@@ -2,13 +2,13 @@
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from branches.models import Branch
-from vehicles.models import Vehicle
+from vehicles.models import CreditAccount, Vehicle
 from services.models import Service
 from staff.models import StaffProfile
-
 
 class Visit(models.Model):
     class Status(models.TextChoices):
@@ -42,12 +42,19 @@ class Visit(models.Model):
         default=Status.CHECKED_IN,
     )
 
-    # The supervisor selects this at intake.
-    # Existing visits remain immediate-payment visits.
     payment_mode = models.CharField(
         max_length=20,
         choices=PaymentMode.choices,
         default=PaymentMode.IMMEDIATE,
+    )
+
+    credit_account = models.ForeignKey(CreditAccount, on_delete=models.PROTECT, related_name="visits", null=True, blank=True)
+
+    # Automatic service completion controls.
+    auto_completion_enabled = models.BooleanField(default=True)
+    auto_completion_started_at = models.DateTimeField(
+        null=True,
+        blank=True,
     )
 
     arrival_time = models.DateTimeField(auto_now_add=True)
@@ -57,7 +64,6 @@ class Visit(models.Model):
     woolen_mat_count = models.PositiveIntegerField(default=0)
     comment = models.TextField(blank=True)
 
-    # Saved bargaining discount for the entire visit.
     bargaining_discount = models.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -77,7 +83,6 @@ class Visit(models.Model):
 
     def __str__(self):
         return f"{self.vehicle.registration_number} - Visit #{self.id}"
-
 
 class VisitService(models.Model):
     visit = models.ForeignKey(
@@ -108,7 +113,6 @@ class VisitService(models.Model):
         decimal_places=2,
     )
 
-    # Saved loyalty discount for this particular service.
     loyalty_discount = models.DecimalField(
         max_digits=10,
         decimal_places=2,
@@ -148,7 +152,6 @@ class VisitService(models.Model):
 
     def __str__(self):
         return f"{self.service_name} - Visit #{self.visit_id}"
-
 
 class ServiceAssignment(models.Model):
     class Shift(models.TextChoices):
@@ -230,5 +233,44 @@ class ServiceAssignment(models.Model):
             f"{self.visit_service.service_name}"
         )
 
+class VisitAutoCompletionAudit(models.Model):
+    visit = models.ForeignKey(
+        Visit,
+        on_delete=models.PROTECT,
+        related_name='auto_completion_audit_logs',
+    )
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='visit_auto_completion_changes',
+    )
+    old_enabled = models.BooleanField()
+    new_enabled = models.BooleanField()
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-changed_at']
+        verbose_name = 'Visit Auto Completion Change'
+        verbose_name_plural = 'Visit Auto Completion Changes'
+
+    def __str__(self):
+        return (
+            f'Visit #{self.visit_id} automatic completion '
+            f'changed to {self.new_enabled} at {self.changed_at}'
+        )
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError(
+                'Automatic completion audit records cannot be modified.'
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            'Automatic completion audit records cannot be deleted.'
+        )
 
 from .assignment_corrections import ServiceAssignmentCorrection

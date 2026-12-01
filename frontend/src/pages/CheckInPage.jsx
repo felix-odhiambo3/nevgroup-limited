@@ -25,6 +25,7 @@ import {
 } from '../api/vehicles'
 
 import { createVehicleIntakeWorkflow } from '../api/visits'
+import { getCreditAccounts } from '../api/credit'
 import {
   getServices,
   getBranchServicePrices,
@@ -276,6 +277,9 @@ export default function CheckInPage() {
   const [woolenMatCount, setWoolenMatCount] = useState('0')
   const [comment, setComment] = useState('')
   const [paymentMode, setPaymentMode] = useState('IMMEDIATE')
+  const [creditAccounts, setCreditAccounts] = useState([])
+  const [creditAccountsLoading, setCreditAccountsLoading] = useState(false)
+  const [selectedCreditAccountId, setSelectedCreditAccountId] = useState('')
 
   // ------------------------------------------------
   // SERVICE STATE
@@ -347,7 +351,14 @@ export default function CheckInPage() {
           setPlasticMatCount(draft.plasticMatCount ?? '0')
           setWoolenMatCount(draft.woolenMatCount ?? '0')
           setComment(draft.comment || '')
-          setPaymentMode(draft.paymentMode || 'IMMEDIATE')
+
+          setPaymentMode(
+            draft.paymentMode === 'CREDIT' ? 'CREDIT' : 'IMMEDIATE'
+          )
+
+          setSelectedCreditAccountId(
+            draft.selectedCreditAccountId || ''
+          )
 
           setSelectedServiceId(draft.selectedServiceId || '')
           setSelectedServices(
@@ -413,6 +424,9 @@ export default function CheckInPage() {
       woolenMatCount,
       comment,
 
+      paymentMode,
+      selectedCreditAccountId,
+
       selectedServiceId,
       selectedServices,
 
@@ -452,6 +466,8 @@ export default function CheckInPage() {
     plasticMatCount,
     woolenMatCount,
     comment,
+    paymentMode,
+    selectedCreditAccountId,
     selectedServiceId,
     selectedServices,
     showOptionalVehicleFields,
@@ -581,7 +597,6 @@ export default function CheckInPage() {
       message: 'Unsupported pricing method.',
     }
   }
-
 
   const availableServices = useMemo(
     () =>
@@ -737,7 +752,6 @@ export default function CheckInPage() {
           const branchId = getBranchId(profile)
 
           if (branchId) {
-            // The employee's assigned branch is authoritative.
             setRegistrationBranchId(String(branchId))
             setServicingBranchId(String(branchId))
           } else {
@@ -754,6 +768,51 @@ export default function CheckInPage() {
     }
 
     if (role) loadInitialData()
+
+    return () => {
+      active = false
+    }
+  }, [role])
+
+  // ------------------------------------------------
+  // LOAD SUPERVISOR CREDIT ACCOUNTS
+  // ------------------------------------------------
+
+  useEffect(() => {
+    let active = true
+
+    const loadCreditAccounts = async () => {
+      setCreditAccountsLoading(true)
+
+      try {
+        const accounts = await getCreditAccounts()
+
+        if (!active) return
+
+        setCreditAccounts(
+          (Array.isArray(accounts) ? accounts : [])
+            .filter(
+              (account) =>
+                account.status === 'ACTIVE' &&
+                account.customer
+            )
+        )
+      } catch (loadError) {
+        if (active) {
+          setCreditAccounts([])
+          setError(getErrorMessage(loadError))
+        }
+      } finally {
+        if (active) setCreditAccountsLoading(false)
+      }
+    }
+
+    if (role === 'SUPERVISOR') {
+      loadCreditAccounts()
+    } else {
+      setCreditAccounts([])
+      setSelectedCreditAccountId('')
+    }
 
     return () => {
       active = false
@@ -1221,6 +1280,22 @@ export default function CheckInPage() {
   }
 
   // ------------------------------------------------
+  // PAYMENT ARRANGEMENT HANDLER
+  // ------------------------------------------------
+
+  const handlePaymentModeChange = () => {
+    const nextMode =
+      paymentMode === 'IMMEDIATE' ? 'CREDIT' : 'IMMEDIATE'
+
+    setPaymentMode(nextMode)
+    setSelectedCreditAccountId('')
+
+    if (nextMode === 'CREDIT') {
+      setAddCustomerDetails(false)
+    }
+  }
+
+  // ------------------------------------------------
   // FORM VALIDATION AND SUBMISSION
   // ------------------------------------------------
 
@@ -1455,12 +1530,53 @@ export default function CheckInPage() {
       }
     }
 
+    const selectedCreditAccount = creditAccounts.find(
+      (account) =>
+        String(account.id) === String(selectedCreditAccountId)
+    )
+
+    if (role === 'SUPERVISOR' && paymentMode === 'CREDIT') {
+      if (!selectedCreditAccount) {
+        setError('Select an active credit account for this visit.')
+        return
+      }
+
+      if (usingExistingVehicle) {
+        const existingCustomerId =
+          selectedVehicle?.customer_id ??
+          (
+            typeof selectedVehicle?.customer === 'object'
+              ? selectedVehicle.customer?.id
+              : selectedVehicle?.customer
+          )
+
+        if (
+          existingCustomerId &&
+          Number(existingCustomerId) !==
+            Number(selectedCreditAccount.customer)
+        ) {
+          setError(
+            'This vehicle is linked to a different customer. ' +
+            'Select the correct vehicle or ask an administrator ' +
+            'to correct its customer link before using this credit account.'
+          )
+          return
+        }
+      }
+    }
+
     // Build submission payload.
     const payload = {
       plastic_mat_count: plasticCount,
       woolen_mat_count: woolenCount,
       comment: comment.trim(),
       payment_mode: role === 'SUPERVISOR' ? paymentMode : 'IMMEDIATE',
+      credit_account_id:
+        role === 'SUPERVISOR' &&
+        paymentMode === 'CREDIT' &&
+        selectedCreditAccount
+          ? Number(selectedCreditAccount.id)
+          : undefined,
       services: selectedServices.map((item) => {
         const servicePayload = {
           service_id: Number(item.service.id),
@@ -1494,9 +1610,16 @@ export default function CheckInPage() {
         ),
         make_model: newVehicle.make_model.trim(),
         category: Number(newVehicle.category),
-        customer: !addCustomerDetails && selectedCustomerId
-          ? Number(selectedCustomerId)
-          : null,
+        customer:
+          role === 'SUPERVISOR' &&
+          paymentMode === 'CREDIT' &&
+          selectedCreditAccount
+            ? Number(selectedCreditAccount.customer)
+            : (
+                !addCustomerDetails && selectedCustomerId
+                  ? Number(selectedCustomerId)
+                  : null
+              ),
         no_plastic_mat: normalizeVehicleInstruction(
           newVehicle.no_plastic_mat
         ),
@@ -1513,7 +1636,10 @@ export default function CheckInPage() {
       )
     }
 
-    if (addCustomerDetails) {
+    if (
+      addCustomerDetails &&
+      !(role === 'SUPERVISOR' && paymentMode === 'CREDIT')
+    ) {
       payload.customer_details = {
         full_name: customerFullName.trim(),
         phone_number: customerPhone.trim(),
@@ -1585,6 +1711,9 @@ export default function CheckInPage() {
       setWoolenMatCount('0')
       setComment('')
 
+      setPaymentMode('IMMEDIATE')
+      setSelectedCreditAccountId('')
+
       setSelectedServices([])
       setSelectedServiceId('')
 
@@ -1608,7 +1737,6 @@ export default function CheckInPage() {
   }
 
   // ------------------------------------------------
-
   // ACCESS / LOADING STATES
   // ------------------------------------------------
 
@@ -1654,8 +1782,6 @@ export default function CheckInPage() {
           <p className="mt-1 text-sm text-slate-500">
             Enter the vehicle, visit details and required services below.
           </p>
-
-          {/* AUTOSAVE STATUS */}
 
           <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
             <CheckCircle2
@@ -1795,10 +1921,10 @@ export default function CheckInPage() {
                         <span className="block truncate text-xs text-slate-500">
                           {vehicle.make_model || 'Make/model not recorded'}
                           {vehicle.category_name
-                            ? ` Â· ${vehicle.category_name}`
+                            ? ` · ${vehicle.category_name}`
                             : ''}
                           {vehicle.branch_name
-                            ? ` Â· ${vehicle.branch_name}`
+                            ? ` · ${vehicle.branch_name}`
                             : ''}
                         </span>
                       </span>
@@ -1831,7 +1957,7 @@ export default function CheckInPage() {
                     <p className="text-sm text-slate-600">
                       {selectedVehicle.make_model || 'Make/model not recorded'}
                       {selectedVehicle.category_name
-                        ? ` Â· ${selectedVehicle.category_name}`
+                        ? ` · ${selectedVehicle.category_name}`
                         : ''}
                     </p>
 
@@ -2133,7 +2259,8 @@ export default function CheckInPage() {
               </div>
             )}
 
-            {['SUPERVISOR', 'DETAILER'].includes(role) &&
+            {paymentMode !== 'CREDIT' &&
+              ['SUPERVISOR', 'DETAILER'].includes(role) &&
               !(selectedVehicle && selectedVehicle.customer_name) &&
               (selectedVehicle || showRegistrationForm) && (
                 <div className="mt-4 rounded-lg border border-slate-200 bg-white p-3.5">
@@ -2214,35 +2341,99 @@ export default function CheckInPage() {
               )}
           </section>
 
-          {/* PAYMENT MODE - SUPERVISOR ONLY */}
+          {/* PAYMENT ARRANGEMENT - SUPERVISOR ONLY */}
 
           {role === 'SUPERVISOR' && (
-            <section className="rounded-xl border border-blue-200 bg-white p-4 shadow-sm sm:p-5">
-              <SectionHeading
-                icon={ClipboardList}
-                title="Payment arrangement"
-                description="Choose how this visit will be paid."
-              />
+            <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Payment Arrangement
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Choose how this visit will be paid.
+                </p>
+              </div>
 
-              <Field
-                label="Payment mode"
-                required
-                hint="For credit visits, the linked customer's credit account is charged when the visit is completed."
-              >
-                <select
-                  value={paymentMode}
-                  onChange={(event) => setPaymentMode(event.target.value)}
-                  className={inputClass}
+              <div className="flex items-center gap-3">
+                <span
+                  className={`text-xs font-semibold ${
+                    paymentMode === 'CREDIT'
+                      ? 'text-blue-700'
+                      : 'text-slate-400'
+                  }`}
                 >
-                  <option value="IMMEDIATE">Immediate Payment</option>
-                  <option value="CREDIT">Credit Account</option>
-                </select>
-              </Field>
+                  CREDIT
+                </span>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Payment arrangement"
+                  aria-checked={paymentMode === 'IMMEDIATE'}
+                  onClick={handlePaymentModeChange}
+                  className={`relative h-8 w-16 shrink-0 rounded-full transition-colors duration-300 ${
+                    paymentMode === 'IMMEDIATE'
+                      ? 'bg-green-600'
+                      : 'bg-blue-600'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all duration-300 ${
+                      paymentMode === 'IMMEDIATE'
+                        ? 'right-1'
+                        : 'left-1'
+                    }`}
+                  />
+                </button>
+
+                <span
+                  className={`text-xs font-semibold ${
+                    paymentMode === 'IMMEDIATE'
+                      ? 'text-green-700'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  IMMEDIATE
+                </span>
+              </div>
 
               {paymentMode === 'CREDIT' && (
-                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                  This visit will be invoiced to the customer's credit account after service completion. The account must be active and have sufficient available credit.
-                </p>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium text-slate-700">
+                    Select Credit Account{' '}
+                    <span className="text-red-500">*</span>
+                  </label>
+
+                  <select
+                    value={selectedCreditAccountId}
+                    onChange={(event) =>
+                      setSelectedCreditAccountId(event.target.value)
+                    }
+                    disabled={creditAccountsLoading}
+                    className={inputClass}
+                    required
+                  >
+                    <option value="">
+                      {creditAccountsLoading
+                        ? 'Loading credit accounts...'
+                        : 'Select an active credit account'}
+                    </option>
+
+                    {creditAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.account_name || account.customer_name}
+                        {account.account_number
+                          ? ` - ${account.account_number}`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+
+                  <p className="text-xs text-blue-600">
+                    This visit will be charged to the selected credit
+                    account when completed.
+                  </p>
+                </div>
               )}
             </section>
           )}
@@ -2253,7 +2444,7 @@ export default function CheckInPage() {
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
               <SectionHeading
                 icon={Users}
-                title="3. Services and employees"
+                title="Services and employees"
                 description="Add services using the selected branch's configured prices."
                 trailing={
                   <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
@@ -2309,7 +2500,7 @@ export default function CheckInPage() {
                                   value={service.id}
                                   disabled={!info.available}
                                 >
-                                  {service.name} Â· {getCategoryLabel(service.category)} Â· {priceLabel}
+                                  {service.name} · {getCategoryLabel(service.category)} · {priceLabel}
                                 </option>
                               )
                             })}
@@ -2402,9 +2593,9 @@ export default function CheckInPage() {
 
                                     <p className="mt-0.5 text-xs text-slate-500">
                                       {getCategoryLabel(service.category)}
-                                      {service.code ? ` Â· ${service.code}` : ''}
+                                      {service.code ? ` · ${service.code}` : ''}
                                       {service.duration_minutes
-                                        ? ` Â· ${service.duration_minutes} minutes`
+                                        ? ` · ${service.duration_minutes} minutes`
                                         : ''}
                                     </p>
 
@@ -2542,8 +2733,6 @@ export default function CheckInPage() {
                                     </p>
                                   ) : (
                                     <>
-                                      {/* EMPLOYEE DROPDOWN */}
-
                                       <Field
                                         label={`Select ${expectedRole === 'CLEANER' ? 'cleaner' : 'detailer'}`}
                                         hint="Employees without a registered DAY or NIGHT shift cannot be selected."
@@ -2588,7 +2777,7 @@ export default function CheckInPage() {
                                                   value={staff.id}
                                                   disabled={!validShift}
                                                 >
-                                                  {getStaffName(staff)} - {staff.staff_number || 'No staff number'} Â· {validShift
+                                                  {getStaffName(staff)} - {staff.staff_number || 'No staff number'} · {validShift
                                                     ? registeredShift
                                                     : 'Shift not configured'}
                                                 </option>
@@ -2596,8 +2785,6 @@ export default function CheckInPage() {
                                             })}
                                         </select>
                                       </Field>
-
-                                      {/* SELECTED EMPLOYEES */}
 
                                       <div className="mt-3 space-y-2">
                                         {item.staffAssignments.length === 0 ? (
@@ -2951,6 +3138,3 @@ export default function CheckInPage() {
     </div>
   )
 }
-
-
-

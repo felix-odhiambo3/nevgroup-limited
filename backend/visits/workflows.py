@@ -147,6 +147,11 @@ class VehicleIntakeWorkflowSerializer(serializers.Serializer):
         default=Visit.PaymentMode.IMMEDIATE,
     )
 
+    credit_account_id = serializers.IntegerField(
+        min_value=1,
+        required=False,
+    )
+
     plastic_mat_count = serializers.IntegerField(
         min_value=0,
         required=False,
@@ -192,6 +197,35 @@ class VehicleIntakeWorkflowSerializer(serializers.Serializer):
             raise serializers.ValidationError({
                 'services': (
                     'A service can only be selected once for this visit.'
+                )
+            })
+
+        payment_mode = attrs.get(
+            'payment_mode',
+            Visit.PaymentMode.IMMEDIATE,
+        )
+        credit_account_id = attrs.get('credit_account_id')
+
+        if payment_mode == Visit.PaymentMode.CREDIT:
+            if not credit_account_id:
+                raise serializers.ValidationError({
+                    'credit_account_id': (
+                        'Select an active credit account for this visit.'
+                    )
+                })
+
+            if attrs.get('customer_details') is not None:
+                raise serializers.ValidationError({
+                    'customer_details': (
+                        'Customer details cannot be added separately '
+                        'when using a credit account.'
+                    )
+                })
+
+        elif credit_account_id is not None:
+            raise serializers.ValidationError({
+                'credit_account_id': (
+                    'A credit account can only be supplied for CREDIT visits.'
                 )
             })
 
@@ -390,28 +424,23 @@ class VehicleIntakeWorkflowView(APIView):
 
         return None, vehicle_serializer, True
 
-    def validate_credit_account(self, vehicle):
-        if not vehicle.customer_id:
-            raise ValidationError({
-                'payment_mode': (
-                    'This vehicle has no linked customer. '
-                    'Link it to a customer with an active credit account '
-                    'before selecting CREDIT.'
+    def validate_credit_account(self, credit_account_id):
+        try:
+            return (
+                CreditAccount.objects
+                .select_for_update()
+                .select_related('customer')
+                .get(
+                    pk=credit_account_id,
+                    status=CreditAccount.Status.ACTIVE,
+                    customer__is_active=True,
                 )
-            })
-
-        has_active_account = CreditAccount.objects.filter(
-            customer_id=vehicle.customer_id,
-            status=CreditAccount.Status.ACTIVE,
-            customer__is_active=True,
-        ).exists()
-
-        if not has_active_account:
+            )
+        except CreditAccount.DoesNotExist:
             raise ValidationError({
-                'payment_mode': (
-                    'This vehicle does not have an active customer credit '
-                    'account. Select IMMEDIATE or arrange an active credit '
-                    'account before proceeding.'
+                'credit_account_id': (
+                    'The selected credit account is unavailable or inactive. '
+                    'Select an active account and try again.'
                 )
             })
 
@@ -766,6 +795,14 @@ class VehicleIntakeWorkflowView(APIView):
                 'Only a SUPERVISOR can select CREDIT payment mode.'
             )
 
+        credit_account = None
+
+        if payment_mode == Visit.PaymentMode.CREDIT:
+            credit_account = self.validate_credit_account(
+                data.get('credit_account_id')
+            )
+            customer = credit_account.customer
+
         servicing_branch, staff_profile = (
             self.resolve_servicing_branch(request, data)
         )
@@ -820,9 +857,6 @@ class VehicleIntakeWorkflowView(APIView):
         if is_new_vehicle and customer is None:
             vehicle = vehicle_serializer.save()
 
-        if payment_mode == Visit.PaymentMode.CREDIT:
-            self.validate_credit_account(vehicle)
-
         prepared_services = self.prepare_services(
             request=request,
             data=data,
@@ -835,6 +869,7 @@ class VehicleIntakeWorkflowView(APIView):
             branch=servicing_branch,
             checked_in_by=request.user,
             payment_mode=payment_mode,
+            credit_account=credit_account,
             plastic_mat_count=data.get('plastic_mat_count', 0),
             woolen_mat_count=data.get('woolen_mat_count', 0),
             comment=data.get('comment', '').strip(),

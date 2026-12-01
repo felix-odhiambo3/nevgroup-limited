@@ -78,7 +78,7 @@ class CreditAccountAccess(BasePermission):
         role = request.user.role
 
         if request.method in ('GET', 'HEAD', 'OPTIONS'):
-            return role in ['ADMIN', 'OWNER', 'ACCOUNTS']
+            return role in ['ADMIN', 'OWNER', 'ACCOUNTS', 'SUPERVISOR']
 
         return role == 'ADMIN'
 

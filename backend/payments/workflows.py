@@ -414,11 +414,11 @@ def _generate_cleaner_commissions(
 # Credit invoice ledger integration
 # ---------------------------------------------------------------------
 
-def _create_invoice_credit_charge(*, invoice, customer, user):
+def _create_invoice_credit_charge(*, invoice, visit, customer, user):
     """
-    Create the credit ledger charge for a credit invoice.
+    Charge the exact credit account selected and stored at vehicle intake.
 
-    The ledger helper performs account locking, active-status checks,
+    The ledger helper retains account locking, active-status checks,
     credit-limit validation and idempotency checks.
 
     This function must run inside the invoice-completion transaction.
@@ -426,21 +426,32 @@ def _create_invoice_credit_charge(*, invoice, customer, user):
     if customer is None:
         raise ValidationError({
             "credit": (
-                "This visit was selected as CREDIT, but its vehicle "
-                "does not have a linked customer. Link an active customer "
-                "before completing the visit."
+                "This credit visit has no linked customer. "
+                "Please correct the vehicle's customer link."
+            )
+        })
+
+    if not visit.credit_account_id:
+        raise ValidationError({
+            "credit": (
+                "This visit has no selected credit account. "
+                "The visit cannot be completed as CREDIT."
             )
         })
 
     try:
         account = CreditAccount.objects.select_for_update().get(
-            customer=customer
+            pk=visit.credit_account_id,
+            customer=customer,
+            status=CreditAccount.Status.ACTIVE,
+            customer__is_active=True,
         )
     except CreditAccount.DoesNotExist:
         raise ValidationError({
             "credit": (
-                "This customer does not have a credit account. "
-                "An active credit account is required for a credit visit."
+                "The credit account selected for this visit is unavailable, "
+                "inactive, or no longer linked to this customer. "
+                "The visit cannot be completed as CREDIT."
             )
         })
 
@@ -830,6 +841,7 @@ def complete_visit_and_generate_invoice(
     if visit.payment_mode == Visit.PaymentMode.CREDIT:
         _create_invoice_credit_charge(
             invoice=invoice,
+            visit=visit,
             customer=customer,
             user=user,
         )

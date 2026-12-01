@@ -16,7 +16,6 @@ class Branch(models.Model):
     phone = models.CharField(max_length=20, blank=True)
     email = models.EmailField(blank=True)
 
-    # Daily revenue target in Kenyan Shillings (KES).
     daily_revenue_target = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -25,7 +24,6 @@ class Branch(models.Model):
         help_text="Daily branch revenue target in KES.",
     )
 
-    # GPS attendance configuration
     latitude = models.DecimalField(
         max_digits=10,
         decimal_places=7,
@@ -54,6 +52,12 @@ class Branch(models.Model):
         help_text="Maximum permitted attendance distance in metres.",
     )
 
+    # Branch-wide automatic service completion.
+    auto_completion_enabled = models.BooleanField(
+        default=True,
+        help_text="Whether automatic service completion is enabled for this branch.",
+    )
+
     is_active = models.BooleanField(default=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -65,6 +69,7 @@ class Branch(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.code})"
+
 
 class BranchLocationAudit(models.Model):
     branch = models.ForeignKey(
@@ -130,10 +135,53 @@ class BranchLocationAudit(models.Model):
             raise ValidationError(
                 'GPS audit records cannot be modified.'
             )
-
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         raise ValidationError(
             'GPS audit records cannot be deleted.'
+        )
+
+
+class BranchAutoCompletionAudit(models.Model):
+    branch = models.ForeignKey(
+        Branch,
+        on_delete=models.PROTECT,
+        related_name='auto_completion_audit_logs',
+    )
+
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='branch_auto_completion_changes',
+    )
+
+    old_enabled = models.BooleanField()
+    new_enabled = models.BooleanField()
+
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-changed_at']
+        verbose_name = 'Branch Auto Completion Change'
+        verbose_name_plural = 'Branch Auto Completion Changes'
+
+    def __str__(self):
+        return (
+            f'{self.branch.name} automatic completion '
+            f'changed to {self.new_enabled} at {self.changed_at}'
+        )
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError(
+                'Automatic completion audit records cannot be modified.'
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            'Automatic completion audit records cannot be deleted.'
         )

@@ -21,6 +21,7 @@ class BranchSerializer(serializers.ModelSerializer):
             'latitude',
             'longitude',
             'attendance_radius',
+            'auto_completion_enabled',
             'is_active',
             'created_at',
             'updated_at',
@@ -37,7 +38,6 @@ class BranchSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Daily revenue target cannot be negative."
             )
-
         return value
 
     def validate_attendance_radius(self, value):
@@ -45,8 +45,8 @@ class BranchSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Attendance radius must be at least 1 metre."
             )
-
         return value
+
     def validate(self, attrs):
         latitude = attrs.get(
             'latitude',
