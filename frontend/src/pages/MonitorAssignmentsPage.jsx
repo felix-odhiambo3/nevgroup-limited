@@ -819,7 +819,7 @@ export default function MonitorAssignmentsPage() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
-  const [statusFilter, setStatusFilter] = useState('ALL')
+  const [statusFilter, setStatusFilter] = useState('ACTIVE')
   const [search, setSearch] = useState('')
 
   const [selectedAssignmentId, setSelectedAssignmentId] = useState(null)
